@@ -1,3 +1,6 @@
+# FirstEarn demo
+Use Node 24 with npm ci, then run node scripts/demo.mjs --build and node scripts/demo.mjs. Open http://127.0.0.1:3100. For container hosting use Dockerfile.demo and a single instance. Keep port 4311 private. Use separate browser profiles for Start Earning and Hire Talent. The demo fills in the passwords. Demo accounts are shared and all uploads and simulated receipts reset on restart. Use sample files only.
+
 # FirstEarn hybrid demo
 
 Use Node 24. Run npm ci, then set NEXT_PUBLIC_GIGS_MOCK=1 in .env.local before starting Next or building.

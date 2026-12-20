@@ -77,7 +77,7 @@ function render(bytes, kind, preview) {
         "-map",
         "0:a?",
         "-vf",
-        "scale='min(854,iw)':-2",
+        `scale='min(854,iw)':-2,drawtext=fontfile=${process.platform==='win32'?'arial.ttf':'/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'}:text='FirstEarn PREVIEW':fontsize=18:fontcolor=white@0.85:box=1:boxcolor=black@0.45:boxborderw=5:x=(w-tw)/2:y=(h-th)/2`,
         "-c:v",
         "libvpx",
         "-deadline",
@@ -98,6 +98,7 @@ function render(bytes, kind, preview) {
   try {
     const result = spawnSync(ffmpeg.path, [...args, "pipe:1"], {
       windowsHide: true,
+      cwd: process.platform==="win32"?join(process.env.SystemRoot,"Fonts"):undefined,
       timeout: 30000,
       maxBuffer: 32 * 1024 * 1024,
     });

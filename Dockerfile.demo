@@ -1,0 +1,11 @@
+FROM node:24-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN node scripts/demo.mjs --build && chown -R node:node .next-demo
+USER node
+ENV DEMO_HOST=0.0.0.0 PORT=3100
+EXPOSE 3100
+CMD ["node","scripts/demo.mjs"]

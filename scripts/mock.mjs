@@ -735,4 +735,4 @@ createServer(async (req, res) => {
       }),
     );
   }
-}).listen(4310, "127.0.0.1", () => console.log("Mock ready on 127.0.0.1:4310"));
+}).listen(process.env.FIRSTEARN_DEMO==="1"?4311:4310, "127.0.0.1", () => console.log("Mock ready on loopback"));
