@@ -13,7 +13,12 @@ const fail=(status,code)=>{throw {status,code}}
 const validSkills=x=>Array.isArray(x)&&x.length&&new Set(x).size===x.length&&x.every(s=>skills.includes(s))
 const first=id=>!entries.some(e=>e.owner===id&&e.stage==="paid")
 const view=u=>({...u,firstEligible:u.role==="student"&&first(u.id)})
-const show=({owner,...entry})=>entry
+// Only expose the shared Entry fields, even if internal state grows.
+function show({id,gigId,alias,stage,proof,studentName,workUrl,receipt}){
+ const selected=["hired","submitted","paid"].includes(stage)
+ return {id,gigId,alias,stage,proof,studentName:selected?studentName:null,
+  workUrl:selected?workUrl:null,receipt:stage==="paid"?receipt:null}
+}
 function handle(req,b,set){
  const p=req.url.split("?")[0].slice("/api/v1".length)
  const post=req.method==="POST"
@@ -78,7 +83,7 @@ function handle(req,b,set){
   for(const x of entries)if(x.gigId===g.id&&x.stage==="applied")x.stage="rejected"
  }
  if(op==="submit"){
-  if(typeof b.workUrl!=="string"||!URL.canParse(b.workUrl)||new URL(b.workUrl).protocol!=="https:")fail(400,"INVALID")
+  if(typeof b.workUrl!=="string"||!/^https:\/\/[^/\s\\][^\s\\]*$/i.test(b.workUrl)||!URL.canParse(b.workUrl))fail(400,"INVALID")
   e.stage="submitted";e.workUrl=b.workUrl
  }
  if(op==="approve"){
