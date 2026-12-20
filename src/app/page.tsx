@@ -20,7 +20,6 @@ import {
 
 import {
   Coin,
-  MatchRing,
   Reveal,
   Scribble,
   Stamp,
@@ -345,7 +344,7 @@ function Hero() {
                   {formatRupees(heroGig.pay)}
                 </span>
                 <span className="rounded-full bg-ink px-2.5 py-1 font-mono text-[0.62rem] text-paper">
-                  100% match
+                  Direct gig
                 </span>
               </div>
             </div>
@@ -362,7 +361,7 @@ function Hero() {
               style={{ animationDelay: "-2s" }}
             >
               <Stamp
-                ring="HTML · SKILL VERIFIED · HTML · SKILL VERIFIED ·"
+                ring="OPEN · FIRST GIG · OPEN · FIRST GIG ·"
                 className="text-peacock"
                 size={112}
               >
@@ -384,7 +383,7 @@ function Hero() {
               <span className="grid size-7 place-items-center rounded-full bg-ink text-paper">
                 <Check className="size-3.5" strokeWidth={3} />
               </span>
-              <span className="text-sm font-semibold">CSS · Passed</span>
+              <span className="text-sm font-semibold">Application sent</span>
             </div>
           </Drift>
 
@@ -404,7 +403,7 @@ function Hero() {
               </span>
               <div className="min-w-0">
                 <p className="font-display text-lg leading-tight font-bold tracking-[-0.03em]">
-                  ₹500 · Demo reward
+                  ₹500 · Simulated reward
                 </p>
                 <p className="truncate text-xs text-paper/65">
                   Kettle &amp; Co. approved your work · now
@@ -636,16 +635,16 @@ function HowItWorks() {
             <li className="group/step">
               <StepNumber>01</StepNumber>
               <h3 className="mt-4 font-display text-3xl font-bold tracking-[-0.04em]">
-                Prove your skills
+                Show your work
               </h3>
               <p className="mt-3 max-w-xs text-paper/70 text-pretty">
-                Check your skills for a direct gig, or enter an open challenge
+                Apply with a sample of past work, or enter an open challenge
                 with your work.
               </p>
               <div className="mt-8 max-w-xs -rotate-2 rounded-2xl border-[1.5px] border-paper/25 bg-ink-soft p-5 transition-transform duration-500 hover:rotate-0">
                 <div className="flex items-center justify-between">
                   <span className="eyebrow text-paper/60">
-                    HTML · Sample check
+                    Previous work · HTML
                   </span>
                   <span className="grid size-6 place-items-center rounded-full bg-mint text-ink">
                     <Check
@@ -671,9 +670,9 @@ function HowItWorks() {
                   </p>
                 </div>
                 <div className="mt-4 flex items-center justify-between border-t border-dashed border-paper/25 pt-3">
-                  <span className="text-sm font-semibold">Passed</span>
+                  <span className="text-sm font-semibold">Application</span>
                   <span className="font-display text-2xl font-extrabold tracking-[-0.05em] text-marigold">
-                    92%
+                    Sent
                   </span>
                 </div>
               </div>
@@ -682,11 +681,11 @@ function HowItWorks() {
             <li className="group/step lg:mt-28">
               <StepNumber>02</StepNumber>
               <h3 className="mt-4 font-display text-3xl font-bold tracking-[-0.04em]">
-                Find your match
+                Get selected
               </h3>
               <p className="mt-3 max-w-xs text-paper/70 text-pretty">
-                We line up gigs against what you’ve proven. A 100% match means
-                you already have every skill it needs.
+                Employers review anonymous work and choose a student for the
+                task or a winning entry.
               </p>
               <div className="mt-8 flex max-w-xs items-center gap-4 rounded-2xl border-[1.5px] border-ink bg-paper p-5 text-ink transition-transform duration-500 hover:-translate-y-1">
                 <div className="min-w-0 flex-1 space-y-2">
@@ -695,11 +694,11 @@ function HowItWorks() {
                     <SkillTag className="bg-mint">CSS</SkillTag>
                   </div>
                   <p className="font-mono text-[0.68rem] text-muted-foreground">
-                    your skills ⟷ Kettle &amp; Co.
+                    Selected by Kettle &amp; Co.
                   </p>
                 </div>
                 <div className="relative">
-                  <MatchRing value={100} size={76} className="text-persimmon" />
+                  <BadgeCheck size={48} />
                 </div>
               </div>
             </li>
@@ -723,7 +722,7 @@ function HowItWorks() {
                   style={{ "--notch-bg": "var(--ink)" } as CSSProperties}
                 >
                   <span className="font-semibold">To Riya Sharma</span>
-                  <span className="font-mono text-xs">Demo receipt</span>
+                  <span className="font-mono text-xs">Simulated receipt</span>
                 </div>
               </div>
             </li>
@@ -776,7 +775,7 @@ function Employers() {
         <Reveal className="relative lg:col-span-5 lg:col-start-8" delay={120}>
           <div className="absolute -top-6 -right-3 z-10 rotate-6 rounded-full bg-background sm:-right-8">
             <Stamp
-              ring="VERIFIED STUDENTS MATCH · READY TO START ·"
+              ring="ANONYMOUS REVIEW · READY TO START ·"
               className="text-persimmon"
               size={116}
             >
@@ -811,9 +810,7 @@ function Employers() {
                 </div>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">
-                  Skills required
-                </dt>
+                <dt className="text-xs text-muted-foreground">Gig tags</dt>
                 <dd className="mt-2.5 flex flex-wrap gap-1.5">
                   <SkillTag className="bg-lilac">HTML</SkillTag>
                   <SkillTag className="bg-lilac">CSS</SkillTag>
@@ -852,7 +849,7 @@ function FinalCall() {
                 <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
               <p className="max-w-xs text-sm font-medium text-ink/75">
-                Free for students. All payments in this demo are simulated.
+                Free for students. All payments are simulated.
               </p>
             </div>
           </Reveal>

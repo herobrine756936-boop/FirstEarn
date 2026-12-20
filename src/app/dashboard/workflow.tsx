@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
-import type { Gig, Entry, Proof, Me } from "@/lib/gigs";
+import type { Gig, Entry, Me } from "@/lib/gigs";
 import { formats, suggestFormat } from "@/lib/formats";
 import { formatRupees as money } from "@/data/gigs";
 import { FileDownload, fileTypes, fileData } from "./files";
@@ -110,11 +110,11 @@ export function Manage({
 }
 export function Journey({
   entries,
-  proof,
+
   me,
 }: {
   entries: Entry[];
-  proof: Proof | null;
+
   me: Me;
 }) {
   const paid = entries.filter((e) => e.receipt);
@@ -127,7 +127,7 @@ export function Journey({
     ],
     ["Direct gigs paid", paid.filter((e) => !e.solution).length],
     ["Challenges won", paid.filter((e) => e.solution).length],
-    ["Checks passed", proof?.passed.length ?? 0],
+    ["Total entries", entries.length],
   ];
   return (
     <section className="ticket p-5">
@@ -417,7 +417,7 @@ export function FileFields({
         </details>
       )}
       {e.reported ? (
-        <p>Overdue decision flagged in the demo.</p>
+        <p>Overdue decision flagged.</p>
       ) : (
         student &&
         e.stage === "submitted" &&
@@ -425,9 +425,7 @@ export function FileFields({
         Date.parse(g.reviewBy) < now && (
           <button
             className={light}
-            onClick={() =>
-              run(() => api.report(e.id), "Report recorded in this demo.")
-            }
+            onClick={() => run(() => api.report(e.id), "Report recorded.")}
           >
             Report overdue decision
           </button>

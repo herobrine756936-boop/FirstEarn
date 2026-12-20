@@ -10,7 +10,7 @@ import {
   local,
 } from "./workflow";
 import { readImage } from "./read-image";
-import { SkillPicker, chosenSkills, categories } from "./skill-picker";
+import { SkillPicker, chosenSkills } from "./skill-picker";
 import { formats, suggestFormat, type Format } from "@/lib/formats";
 import { ClipPlayer, WorkFields, readClip } from "./work-fields";
 import Link from "next/link";
@@ -20,14 +20,13 @@ import {
   Compass,
   FileText,
   Wallet,
-  Medal,
   Plus,
   RefreshCw,
   LogOut,
   Sparkles,
   ArrowRight,
 } from "lucide-react";
-import { Wordmark, MatchRing, Stamp } from "@/components/firstearn/brand";
+import { Wordmark, Stamp } from "@/components/firstearn/brand";
 import { api } from "@/lib/api";
 import {
   ApiError,
@@ -35,8 +34,6 @@ import {
   type Entry,
   type Me,
   type Match,
-  type Proof,
-  type Question,
 } from "@/lib/gigs";
 import { cn } from "@/lib/utils";
 import { formatRupees as money } from "@/data/gigs";
@@ -46,12 +43,8 @@ type State = {
   gigs: Gig[];
   entries: Entry[];
   matches: Match[];
-  proof: Proof | null;
-  questions: Question[];
 };
 const modes = ["All", "Open Challenge", "Direct Gig"];
-const labels = Object.values(categories).flat();
-const label = (s: string) => labels.find((x) => x.toLowerCase() === s) ?? s;
 const mode = (g: Gig) => modes[g.mode === "challenge" ? 1 : 2];
 const input = (data: FormData, key: string) =>
   String(data.get(key) ?? "").trim();
@@ -77,16 +70,9 @@ async function snapshot(): Promise<State> {
         await Promise.all(gigs.map((g) => api.applicants(g.id)))
       ).flat(),
       matches: [],
-      proof: null,
-      questions: [],
     };
-  const [entries, matches, proof, questions] = await Promise.all([
-    api.mine(),
-    api.matches(),
-    api.proof(),
-    api.questions(true),
-  ]);
-  return { me, gigs, entries, matches, proof, questions };
+  const [entries, matches] = await Promise.all([api.mine(), api.matches()]);
+  return { me, gigs, entries, matches };
 }
 
 export default function Dashboard() {
@@ -96,7 +82,7 @@ export default function Dashboard() {
     return () => clearInterval(timer);
   }, []);
   const [state, set] = useState<State | null>();
-  const [quiz, setQuiz] = useState("");
+  const [signup, setSignup] = useState(false);
   const [tab, change] = useState("Overview");
   const [selected, select] = useState("");
   const [search, query] = useState("");
@@ -142,7 +128,7 @@ export default function Dashboard() {
     filterReview("");
     pick([]);
     change(page);
-    setQuiz("");
+
     select(id);
     say("");
     query("");
@@ -177,7 +163,7 @@ export default function Dashboard() {
         if (e.status === 401) set(null);
         say(
           e.status === 401
-            ? "Sign in with a demo account."
+            ? e.message || "Please sign in."
             : e.code === "INVALID" && !e.message
               ? tab === "Post a Gig"
                 ? "Check the title, brief, reward and any deadline before publishing."
@@ -206,7 +192,15 @@ export default function Dashboard() {
             e.preventDefault();
             const d = new FormData(e.currentTarget);
             void run(
-              () => api.login(input(d, "email"), input(d, "password")),
+              () =>
+                signup
+                  ? api.register(
+                      input(d, "email"),
+                      String(d.get("password")),
+                      input(d, "name"),
+                      input(d, "role"),
+                    )
+                  : api.login(input(d, "email"), String(d.get("password"))),
               "",
               "Overview",
             );
@@ -215,54 +209,74 @@ export default function Dashboard() {
           <Link href="/">
             <Wordmark />
           </Link>
-          <p className="eyebrow">Demo access · Simulated payments</p>
-          <h1 className="display text-6xl font-extrabold">
-            {employer ? "Find talent." : "Your turn."}
+          <p className="eyebrow">FirstEarn · Student gigs</p>
+          <h1 className="display text-5xl font-extrabold">
+            {signup ? "Join FirstEarn." : "Welcome back."}
           </h1>
-          <label>
-            Choose your workspace
-            <select
-              name="email"
-              defaultValue={(employer ? "employer" : "student") + "@demo.test"}
-            >
-              {[
-                "Riya · Student",
-                "Dev · Student",
-                "Campus Club · Employer",
-                "Design Club · Employer",
-              ].map((x, i) => (
-                <option
-                  key={x}
-                  value={
-                    ["student", "peer", "employer", "other"][i] + "@demo.test"
-                  }
+          {signup && (
+            <>
+              <label>
+                I want to
+                <select
+                  name="role"
+                  defaultValue={employer ? "employer" : "student"}
                 >
-                  {x}
-                </option>
-              ))}
-            </select>
+                  <option value="student">Earn as a student</option>
+                  <option value="employer">Post gigs as an employer</option>
+                </select>
+              </label>
+              <label>
+                Your name or company
+                <input
+                  name="name"
+                  required
+                  maxLength={80}
+                  autoComplete="name"
+                />
+              </label>
+            </>
+          )}
+          <label>
+            Email
+            <input type="email" name="email" required autoComplete="email" />
           </label>
           <label>
-            Demo password
+            Password
             <input
-              type="password"
               name="password"
-              defaultValue="demo"
+              type="password"
+              minLength={8}
+              maxLength={128}
+              placeholder="At least 8 characters"
               required
+              autoComplete={signup ? "new-password" : "current-password"}
             />
           </label>
           <button disabled={busy} className="btn btn-marigold w-full">
-            Sign in <ArrowRight size={16} />
+            {signup ? "Create account" : "Sign in"} <ArrowRight size={16} />
+          </button>
+          <button
+            disabled={busy}
+            className="underline w-full"
+            type="button"
+            onClick={() => {
+              say("");
+              setSignup(!signup);
+            }}
+          >
+            {signup
+              ? "Already registered? Sign in"
+              : "New here? Create account"}
           </button>
           <p role="status">{note}</p>
         </form>
       </main>
     );
   }
-  const { me, gigs, entries, matches, proof, questions } = state;
+  const { me, gigs, entries, matches } = state;
   const student = me.role === "student";
   const tabs = student
-    ? ["Overview", "Explore Gigs", "My Skills", "Applications", "Earnings"]
+    ? ["Overview", "Explore Gigs", "Applications", "Earnings"]
     : ["Overview", "Post a Gig", "My Gigs", "Review", "Payments"];
   const total = Array.from(
     new Map(
@@ -272,43 +286,20 @@ export default function Dashboard() {
     ).values(),
   ).reduce((a, b) => a + b, 0);
   const overview = tab === tabs[0],
-    ledger = tab === tabs[4];
+    ledger = tab === tabs.at(-1);
   const postings = tab === tabs[student ? 1 : 2];
   const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
-  const interests = new Set(me.skills.map((s) => s.toLowerCase()));
-  const ordered = [
-    ...new Map(questions.map((q) => [q.skill, q])).values(),
-  ].sort(
-    (a, b) => Number(interests.has(b.skill)) - Number(interests.has(a.skill)),
+  const visible = gigs.filter(
+    (g) =>
+      (!student ||
+        (g.status === "open" &&
+          (!g.deadline || Date.parse(g.deadline) > now))) &&
+      (filter === "All" || mode(g) === filter) &&
+      [g.title, g.company, g.description, ...g.skills]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.toLowerCase()),
   );
-  const current = ordered.find((q) => q.skill === quiz) ?? ordered[0];
-  const status = (s: string) =>
-    proof?.passed.includes(s)
-      ? "Passed"
-      : proof?.gaps.includes(s)
-        ? "Practice"
-        : "Untested";
-  const relevance = (g: Gig) =>
-    g.skills.filter((s) => interests.has(s.toLowerCase())).length /
-    Math.max(g.skills.length, 1);
-  const visible = gigs
-    .filter(
-      (g) =>
-        (!student ||
-          (g.status === "open" &&
-            (!g.deadline || Date.parse(g.deadline) > now))) &&
-        (filter === "All" || mode(g) === filter) &&
-        [g.title, g.company, g.description, ...g.skills]
-          .join(" ")
-          .toLowerCase()
-          .includes(search.toLowerCase()),
-    )
-    .sort(
-      (a, b) =>
-        Number(relevance(b) > 0) - Number(relevance(a) > 0) ||
-        Number(match(b)?.eligible) - Number(match(a)?.eligible) ||
-        relevance(b) - relevance(a),
-    );
   const history = entries.filter((e) =>
     ledger
       ? e.receipt
@@ -322,8 +313,6 @@ export default function Dashboard() {
     if (challenge && !(Date.parse(input(d, "deadline")) > Date.now()))
       return say("Entry deadline has passed. Choose a future date and time.");
     const tags = chosenSkills(d);
-    if (!challenge && !tags.length)
-      return say("Choose at least one required skill.");
     void run(
       () =>
         (editing
@@ -340,7 +329,7 @@ export default function Dashboard() {
           title: input(d, "title"),
           description: input(d, "description"),
           amountInr: Number(d.get("amount")),
-          firstOnly: !challenge && d.has("first"),
+          firstOnly: false,
           deadline: challenge
             ? new Date(input(d, "deadline")).toISOString()
             : undefined,
@@ -383,7 +372,7 @@ export default function Dashboard() {
           {tabs.map((x, i) => {
             const Icon = (
               student
-                ? [LayoutGrid, Compass, Medal, FileText, Wallet]
+                ? [LayoutGrid, Compass, FileText, Wallet]
                 : [LayoutGrid, Plus, Compass, FileText, Wallet]
             )[i];
             return (
@@ -417,7 +406,7 @@ export default function Dashboard() {
             </button>
           </div>
           <b>{me.name}</b>
-          <p className="text-xs opacity-70">Demo · Simulated payments</p>
+          <p className="text-xs opacity-70">Simulated payments</p>
         </div>
       </aside>
       <main className="mx-auto w-full max-w-6xl space-y-7 p-5 sm:p-10">
@@ -457,13 +446,13 @@ export default function Dashboard() {
             entries={entries}
             gigs={gigs}
             student={student}
-            jump={(id) => go(tabs[3], id)}
+            jump={(id) => go(tabs[student ? 2 : 3], id)}
           />
         )}
-        {overview && student && me.profileReady && (
+        {overview && student && (
           <>
             <EarningsCard total={total} />
-            <Journey entries={entries} me={me} proof={proof ?? null} />
+            <Journey entries={entries} me={me} />
           </>
         )}
         {overview && !student && (
@@ -488,203 +477,6 @@ export default function Dashboard() {
             >
               Post a Gig <Plus size={18} />
             </button>
-          </section>
-        )}
-
-        {student && (overview || tab === "My Skills") && (
-          <section className={panel}>
-            <p className="eyebrow">Your profile · Self-declared</p>
-            <h2 className={title}>
-              {me.profileReady ? "Your skills" : "What are you good at?"}
-            </h2>
-            {overview && me.profileReady ? (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  {!me.skills.length && (
-                    <p>Select skills for personalized recommendations.</p>
-                  )}
-                  {me.skills.map((s) => (
-                    <span className={pill} key={s}>
-                      {s}
-                    </span>
-                  ))}
-                </div>
-                <button
-                  className="btn btn-paper"
-                  onClick={() => go("My Skills")}
-                >
-                  Edit skills →
-                </button>
-              </>
-            ) : (
-              <form
-                className="space-y-5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const selected = chosenSkills(new FormData(e.currentTarget));
-                  void run(
-                    () => api.profile(selected),
-                    "Skills saved. Your recommendations are updated.",
-                    "Overview",
-                  );
-                }}
-              >
-                <SkillPicker
-                  key={JSON.stringify([me.id, me.skills])}
-                  legend="Select suggestions or add your own"
-                  initial={me.skills}
-                />
-                <p className="text-sm">
-                  We’ll show matching opportunities first. Direct gigs require a
-                  pass for skills with a check. Open challenges welcome
-                  everyone.
-                </p>
-                <button className={button}>
-                  {me.profileReady ? "Save skills" : "Personalize my dashboard"}
-                </button>{" "}
-                {!me.profileReady && (
-                  <button
-                    type="button"
-                    className="btn btn-paper"
-                    onClick={() =>
-                      run(
-                        () => api.profile([]),
-                        "Add skills anytime from My Skills.",
-                        "Overview",
-                      )
-                    }
-                  >
-                    Skip for now
-                  </button>
-                )}
-              </form>
-            )}
-          </section>
-        )}
-        {student && (tab === "My Skills" || (overview && proof)) && current && (
-          <section className={panel} id="quiz">
-            <p className="eyebrow">
-              Skill checks · {proof?.passed.length ?? 0} passed
-            </p>
-            <h2 className={title}>What you’ve proven</h2>
-            <div className="flex gap-2 flex-wrap">
-              {[
-                ...new Set([
-                  ...me.skills.map((s) => s.toLowerCase()),
-                  ...(proof?.passed ?? []),
-                  ...(proof?.gaps ?? []),
-                ]),
-              ].map((s) => {
-                const check = questions.find((q) => q.skill === s);
-                return check ? (
-                  <button
-                    key={s}
-                    className={proof?.passed.includes(s) ? pill : tag}
-                    onClick={() => {
-                      go("My Skills");
-                      setQuiz(s);
-                      requestAnimationFrame(() =>
-                        document.getElementById("quiz")?.scrollIntoView(),
-                      );
-                    }}
-                  >
-                    {label(s)} · {status(s)}
-                  </button>
-                ) : (
-                  <span className={tag} key={s}>
-                    {s} · Self-declared
-                  </span>
-                );
-              })}
-            </div>
-            {overview ? (
-              <button
-                className="btn btn-paper w-full"
-                onClick={() => go("My Skills")}
-              >
-                Take skill check →
-              </button>
-            ) : (
-              <>
-                <p>
-                  Pick one skill at a time. Your other results stay saved.
-                  Custom skills without a check are self-declared.
-                </p>
-                <label>
-                  Choose a skill ({questions.length} available)
-                  <select
-                    value={current.skill}
-                    onChange={(e) => {
-                      setQuiz(e.target.value);
-                      say("");
-                    }}
-                  >
-                    {ordered.map((q) => (
-                      <option key={q.id} value={q.skill}>
-                        {label(q.skill)} · {status(q.skill)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <form
-                  key={current.id}
-                  className="space-y-5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const value = new FormData(e.currentTarget);
-                    if (value !== null)
-                      void run(
-                        () =>
-                          api.assess(
-                            Object.fromEntries(
-                              questions
-                                .filter((q) => q.skill === current.skill)
-                                .map((q) => [q.id, Number(value.get(q.id))]),
-                            ),
-                            current.skill,
-                          ),
-                        "Result saved for " + label(current.skill) + ".",
-                      );
-                  }}
-                >
-                  <p>
-                    Pass with 3 of 5 · Last score{" "}
-                    {proof?.scores?.[current.skill] ?? "—"}
-                  </p>
-                  {questions
-                    .filter((q) => q.skill === current.skill)
-                    .map((current) => (
-                      <fieldset key={current.id}>
-                        <legend className="font-semibold">
-                          {current.prompt}
-                        </legend>
-                        {current.options.map((o, i) => (
-                          <label key={o} className="choice">
-                            <input
-                              required
-                              type="radio"
-                              name={current.id}
-                              value={i}
-                            />{" "}
-                            {o}
-                          </label>
-                        ))}
-                      </fieldset>
-                    ))}
-                  <p aria-live="polite">
-                    {label(current.skill)} · {status(current.skill)}
-                  </p>
-                  <button className={button}>Check answers</button>{" "}
-                  <button
-                    type="button"
-                    className="btn btn-marigold"
-                    onClick={() => go("Explore Gigs")}
-                  >
-                    View matches
-                  </button>
-                </form>
-              </>
-            )}
           </section>
         )}
         {!student && tab === "Post a Gig" && (
@@ -782,10 +574,7 @@ export default function Dashboard() {
                 />
               </label>
             )}
-            <SkillPicker
-              initial={editing?.skills}
-              legend={challenge ? "Skill tags (optional)" : "Required skills"}
-            />
+            <SkillPicker initial={editing?.skills} legend={"Tags (optional)"} />
             <label>
               {challenge
                 ? "Solution format"
@@ -799,16 +588,6 @@ export default function Dashboard() {
                 ))}
               </select>
             </label>
-            {!challenge && (
-              <label className="choice">
-                <input
-                  type="checkbox"
-                  name="first"
-                  defaultChecked={editing?.firstOnly}
-                />{" "}
-                First earners only
-              </label>
-            )}
             <p>
               Publishing commits the displayed reward in the simulation. No
               money is transferred.
@@ -873,7 +652,6 @@ export default function Dashboard() {
                       <div className="flex justify-between items-center">
                         <div>
                           <p className="eyebrow">
-                            {student && relevance(g) > 0 ? "For you · " : ""}
                             {mode(g)} ·{" "}
                             {g.status === "open" &&
                             g.deadline &&
@@ -883,12 +661,6 @@ export default function Dashboard() {
                           </p>
                           <b>{g.company}</b>
                         </div>
-                        {m && !open && (
-                          <div className="text-center">
-                            <MatchRing value={m.percent} />
-                            <small>% match</small>
-                          </div>
-                        )}
                       </div>
                       <h3 className={title}>{g.title}</h3>
                       <p className="whitespace-pre-wrap">{g.description}</p>
@@ -897,14 +669,7 @@ export default function Dashboard() {
                           {formats[format]}
                         </span>
                         {g.skills.map((s) => (
-                          <span
-                            key={s}
-                            className={
-                              interests.has(s.toLowerCase())
-                                ? pill
-                                : tag + " bg-paper"
-                            }
-                          >
+                          <span key={s} className={tag + " bg-paper"}>
                             {s}
                           </span>
                         ))}
@@ -961,13 +726,6 @@ export default function Dashboard() {
                             : open
                               ? "Enter challenge"
                               : "Apply now"}
-                        </button>
-                      ) : !open && m?.missing.length ? (
-                        <button
-                          className={button}
-                          onClick={() => go("My Skills")}
-                        >
-                          Manage skills
                         </button>
                       ) : null}
                     </div>
@@ -1029,7 +787,7 @@ export default function Dashboard() {
             </div>
           </>
         )}
-        {(ledger || tab === tabs[3]) && (
+        {(ledger || tab === tabs[student ? 2 : 3]) && (
           <>
             {ledger && (
               <div className="bg-marigold rounded-3xl border p-7">
@@ -1147,8 +905,7 @@ export default function Dashboard() {
                     </div>
                     {!open && (
                       <p>
-                        Checks passed · {e.proof.join(", ") || "None"}{" "}
-                        {e.pitch && " · " + e.pitch.days + " days"}
+                        {e.pitch && "Delivery in " + e.pitch.days + " days"}
                       </p>
                     )}
                     <p className="whitespace-pre-wrap">

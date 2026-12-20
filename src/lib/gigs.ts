@@ -130,6 +130,8 @@ export function makeApi(base = "/api/v1") {
   }
   const key = encodeURIComponent;
   return {
+    register: (email: string, password: string, name: string, role: string) =>
+      call<Me>("/register", { email, password, name, role }),
     login: (email: string, password: string) =>
       call<Me>("/login", { email, password }),
     logout: () => call<{ ok: true }>("/logout", {}),

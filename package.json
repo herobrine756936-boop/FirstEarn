@@ -7,16 +7,18 @@
     "node": "24.x"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "node scripts/app.mjs --dev",
+    "build": "node scripts/app.mjs --build",
+    "start": "node scripts/app.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/core/*.test.ts",
     "mock": "node scripts/mock.mjs",
     "check:api": "node scripts/check.mjs",
     "check:core": "node scripts/check-core.mjs",
-    "seed": "node --env-file=.env.local scripts/seed.mjs"
+    "seed": "node --env-file=.env.local scripts/seed.mjs",
+    "build:app": "node scripts/app.mjs --build",
+    "start:app": "node scripts/app.mjs"
   },
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "1.1.0",

@@ -3,5 +3,5 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 export default defineConfig([
   ...nextVitals, ...nextTs,
-  globalIgnores([".next/**", ".next-demo/**", "next-env.d.ts"]),
+  globalIgnores([".next/**", ".next-demo/**", ".next-app/**", "next-env.d.ts"]),
 ]);

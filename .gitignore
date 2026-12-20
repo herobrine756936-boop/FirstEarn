@@ -9,3 +9,6 @@ coverage/
 *.log
 
 .next-demo/
+
+.next-app/
+*.sqlite*
