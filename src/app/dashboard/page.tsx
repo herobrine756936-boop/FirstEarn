@@ -18,6 +18,7 @@ import { useState, useEffect, useRef, type CSSProperties } from "react";
 import {
   LayoutGrid,
   Compass,
+  Tags,
   FileText,
   Wallet,
   Plus,
@@ -202,7 +203,9 @@ export default function Dashboard() {
                     )
                   : api.login(input(d, "email"), String(d.get("password"))),
               "",
-              "Overview",
+              signup && input(d, "role") === "student"
+                ? "My Skills"
+                : "Overview",
             );
           }}
         >
@@ -276,7 +279,7 @@ export default function Dashboard() {
   const { me, gigs, entries, matches } = state;
   const student = me.role === "student";
   const tabs = student
-    ? ["Overview", "Explore Gigs", "Applications", "Earnings"]
+    ? ["Overview", "Explore Gigs", "My Skills", "Applications", "Earnings"]
     : ["Overview", "Post a Gig", "My Gigs", "Review", "Payments"];
   const total = Array.from(
     new Map(
@@ -289,6 +292,9 @@ export default function Dashboard() {
     ledger = tab === tabs.at(-1);
   const postings = tab === tabs[student ? 1 : 2];
   const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
+  const key = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+  const interests = new Set(me.skills.map(key));
+  const matched = (g: Gig) => g.skills.filter((x) => interests.has(key(x)));
   const visible = gigs.filter(
     (g) =>
       (!student ||
@@ -300,6 +306,8 @@ export default function Dashboard() {
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
+  if (student && interests.size)
+    visible.sort((a, b) => matched(b).length - matched(a).length);
   const history = entries.filter((e) =>
     ledger
       ? e.receipt
@@ -356,6 +364,7 @@ export default function Dashboard() {
                 await api.logout();
                 version.current++;
                 set(null);
+                setSignup(false);
                 go("Overview");
               } catch {
                 say("Could not sign out. Check the server.");
@@ -372,7 +381,7 @@ export default function Dashboard() {
           {tabs.map((x, i) => {
             const Icon = (
               student
-                ? [LayoutGrid, Compass, FileText, Wallet]
+                ? [LayoutGrid, Compass, Tags, FileText, Wallet]
                 : [LayoutGrid, Plus, Compass, FileText, Wallet]
             )[i];
             return (
@@ -441,12 +450,51 @@ export default function Dashboard() {
             {busy ? "Working…" : note}
           </div>
         )}
+        {student && tab === "My Skills" && (
+          <form
+            key={me.id}
+            className={panel}
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              const skills = chosenSkills(new FormData(ev.currentTarget));
+              void run(
+                () => api.profile(skills),
+                "Skills saved. Your gig list is updated.",
+                "Explore Gigs",
+              );
+            }}
+          >
+            <h2 className={title}>What do you do?</h2>
+            <p>
+              Gigs with matching tags appear first. When you apply for a direct
+              gig, the employer sees the matching skills you selected at that
+              time. You can apply without adding any skills.
+            </p>
+            <SkillPicker
+              initial={me.skills}
+              legend="Choose your skills or add your own"
+            />
+            <div className="flex gap-3 flex-wrap">
+              <button disabled={busy} className={button}>
+                Save skills
+              </button>
+              <button
+                disabled={busy}
+                type="button"
+                className="btn btn-paper"
+                onClick={() => go("Overview")}
+              >
+                {me.skills.length ? "Cancel" : "Skip for now"}
+              </button>
+            </div>
+          </form>
+        )}
         {overview && (
           <Activity
             entries={entries}
             gigs={gigs}
             student={student}
-            jump={(id) => go(tabs[student ? 2 : 3], id)}
+            jump={(id) => go(tabs[3], id)}
           />
         )}
         {overview && student && (
@@ -625,6 +673,13 @@ export default function Dashboard() {
                 </button>
               ))}
             </div>
+            {student && interests.size > 0 && (
+              <p className="text-sm">
+                {visible.some((g) => matched(g).length)
+                  ? "Gigs matching your skills appear first."
+                  : "No matching tags yet. Showing all available results."}
+              </p>
+            )}
             {!visible.length && (
               <p className={panel}>
                 No gigs here yet.{" "}
@@ -652,6 +707,9 @@ export default function Dashboard() {
                       <div className="flex justify-between items-center">
                         <div>
                           <p className="eyebrow">
+                            {student && matched(g).length > 0
+                              ? "For you · "
+                              : ""}
                             {mode(g)} ·{" "}
                             {g.status === "open" &&
                             g.deadline &&
@@ -669,7 +727,14 @@ export default function Dashboard() {
                           {formats[format]}
                         </span>
                         {g.skills.map((s) => (
-                          <span key={s} className={tag + " bg-paper"}>
+                          <span
+                            key={s}
+                            className={
+                              student && interests.has(key(s))
+                                ? pill
+                                : tag + " bg-paper"
+                            }
+                          >
                             {s}
                           </span>
                         ))}
@@ -787,7 +852,7 @@ export default function Dashboard() {
             </div>
           </>
         )}
-        {(ledger || tab === tabs[student ? 2 : 3]) && (
+        {(ledger || tab === tabs[3]) && (
           <>
             {ledger && (
               <div className="bg-marigold rounded-3xl border p-7">
@@ -903,6 +968,16 @@ export default function Dashboard() {
                             : e.stage}
                       </span>
                     </div>
+                    {!open && !!e.relevantSkills?.length && (
+                      <div className="flex flex-wrap gap-2 items-center">
+                        <span className="text-sm">Relevant skills</span>
+                        {e.relevantSkills.map((x) => (
+                          <span key={x} className={pill}>
+                            {x}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {!open && (
                       <p>
                         {e.pitch && "Delivery in " + e.pitch.days + " days"}

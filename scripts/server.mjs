@@ -23,6 +23,7 @@ mkdirSync(dir, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(join(dir, "firstearn.sqlite"));
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,email TEXT UNIQUE,name TEXT,role TEXT,salt TEXT,hash BLOB);
+CREATE TABLE IF NOT EXISTS student_skills(account TEXT PRIMARY KEY REFERENCES accounts(id), skills TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,account TEXT,expires INTEGER);
 CREATE TABLE IF NOT EXISTS gigs(id TEXT PRIMARY KEY, json TEXT);
 CREATE TABLE IF NOT EXISTS applications(id TEXT PRIMARY KEY, json TEXT);`);
@@ -158,9 +159,14 @@ const validSkills = (x) =>
   new Set(x.map(skillKey)).size === x.length;
 const first = (id) =>
   !entries.some((e) => e.owner === id && e.stage === "paid");
+const skillsFor = (id) =>
+  JSON.parse(
+    db.prepare("SELECT skills FROM student_skills WHERE account=?").get(id)
+      ?.skills ?? "[]",
+  );
 const view = (u) => ({
   ...u,
-  skills: [],
+  skills: skillsFor(u.id),
   firstEligible: u.role === "student" && first(u.id),
 });
 // Only expose the shared Entry fields, even if internal state grows.
@@ -177,6 +183,7 @@ function show(
     scores,
     clipKind,
     pitch,
+    relevantSkills,
     solution,
     id,
     gigId,
@@ -201,6 +208,7 @@ function show(
     attachment: delivery?.ext ?? original?.ext,
     ...(clipKind ? { clipKind } : {}),
     pitch,
+    relevantSkills,
     solution,
     id,
     gigId,
@@ -387,6 +395,20 @@ function handle(req, b, set) {
       db.prepare("DELETE FROM sessions WHERE token=?").run(digest(sid));
       set("firstearn=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax");
       return { ok: true };
+    case "POST /profile": {
+      guard(student);
+      if (
+        !Array.isArray(b.skills) ||
+        b.skills.length > 50 ||
+        (b.skills.length && !validSkills(b.skills))
+      )
+        invalid("Choose up to 50 distinct skills of 60 characters or fewer.");
+      const skills = b.skills.map((x) => x.trim().replace(/\s+/g, " "));
+      db.prepare(
+        "INSERT INTO student_skills VALUES(?,?) ON CONFLICT(account) DO UPDATE SET skills=excluded.skills",
+      ).run(u.id, JSON.stringify(skills));
+      return view(u);
+    }
     case "GET /me":
       return view(u);
     case "GET /gigs":
@@ -492,6 +514,8 @@ function handle(req, b, set) {
           !approach?.trim?.()
         )
           fail(400, "INVALID");
+        const declared = new Set(skillsFor(u.id).map(skillKey));
+        e.relevantSkills = g.skills.filter((x) => declared.has(skillKey(x)));
         e.pitch = {
           approach: blindText(approach),
           days,
@@ -609,7 +633,9 @@ createServer(async (req, res) => {
     );
     if (
       req.method === "POST" &&
-      !["/login", "/logout", "/register"].some((x) => req.url.endsWith(x))
+      !["/login", "/logout", "/register", "/profile"].some((x) =>
+        req.url.endsWith(x),
+      )
     )
       save();
     res.end(JSON.stringify({ data }));

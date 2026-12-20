@@ -95,6 +95,7 @@ export type Entry = {
   id: string;
   gigId: string;
   alias: string;
+  relevantSkills?: string[];
   stage: Stage;
   proof: string[];
   studentName: string | null;
