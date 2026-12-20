@@ -5,7 +5,8 @@ export type Me = {
   id: string;
   name: string;
   role: Role;
-  skills: Skill[];
+  skills: string[];
+  profileReady?: boolean;
   firstEligible: boolean;
 };
 export type Pitch = { approach: string; days: number; sample?: string };
@@ -16,7 +17,7 @@ export type NewGig = {
   title: string;
   description: string;
   amountInr: number;
-  skills: Skill[];
+  skills: string[];
   firstOnly: boolean;
 };
 export type Gig = NewGig & {
@@ -34,7 +35,7 @@ export type Proof = { passed: Skill[]; gaps: Skill[]; feedback: string };
 export type Match = {
   gigId: string;
   percent: number;
-  missing: Skill[];
+  missing: string[];
   eligible: boolean;
   reason: string;
 };
@@ -90,7 +91,7 @@ export function makeApi(base = "/api/v1") {
       call<Me>("/login", { email, password }),
     logout: () => call<{ ok: true }>("/logout", {}),
     me: () => call<Me>("/me"),
-    profile: (skills: Skill[]) => call<Me>("/profile", { skills }),
+    profile: (skills: string[]) => call<Me>("/profile", { skills }),
     gigs: () => call<Gig[]>("/gigs"),
     postGig: (input: NewGig) => call<Gig>("/gigs", input),
     questions: () => call<Question[]>("/questions"),

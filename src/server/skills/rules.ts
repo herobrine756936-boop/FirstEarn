@@ -34,7 +34,7 @@ export function grade(answers: Answers): Proof {
 }
 
 export function matchGig(gig: Gig, proof: Proof | null, firstEligible: boolean): Match {
-  const missing = gig.skills.filter(skill => !proof?.passed.includes(skill))
+  const missing = gig.skills.filter(skill => !proof?.passed.some(passed => passed === skill))
   const total = gig.skills.length
   const percent = Math.round(100 * (total - missing.length) / total)
   const blockers = []

@@ -225,4 +225,14 @@ if (
   console.log(
     "PASS • direct pitches, open entries, blind review, one winner and repeat payout protection",
   );
+  who = "employer";
+  const custom = await api.postGig({...input,mode:"direct",skills:["Drone photography"],firstOnly:false});
+  who = "student";
+  await api.profile(["DRONE photography"]);
+  assert.equal((await match(custom)).eligible,true);
+  await bad(api.profile(["Canva","canva"]),400);
+  await api.profile([]);
+  assert.equal((await match(custom)).eligible,false);
+  assert.equal((await api.me()).profileReady,true);
+  console.log("PASS • custom skill matching, duplicates and profile edits");
 }

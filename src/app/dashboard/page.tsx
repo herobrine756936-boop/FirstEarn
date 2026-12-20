@@ -1,4 +1,5 @@
 "use client";
+import { SkillPicker, chosenSkills } from "./skill-picker";
 import Link from "next/link";
 import { useState, useEffect, useRef, type CSSProperties } from "react";
 import {
@@ -167,7 +168,9 @@ export default function Dashboard() {
           e.status === 401
             ? "Sign in with a demo account."
             : e.code === "INVALID"
-              ? "Check your fields and remove contact details from anonymous entries."
+              ? tab === "Post a Gig"
+                ? "Check the title, brief, reward and any deadline before publishing."
+                : "Check your fields and remove contact details from anonymous entries."
               : e.message,
         );
       } else say(e instanceof Error ? e.message : "Please try again.");
@@ -261,6 +264,10 @@ export default function Dashboard() {
     ledger = tab === tabs[4];
   const postings = tab === tabs[student ? 1 : 2];
   const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
+  const interests = new Set(me.skills.map((s) => s.toLowerCase()));
+  const relevance = (g: Gig) =>
+    g.skills.filter((s) => interests.has(s.toLowerCase())).length /
+    Math.max(g.skills.length, 1);
   const visible = gigs
     .filter(
       (g) =>
@@ -273,12 +280,19 @@ export default function Dashboard() {
           .toLowerCase()
           .includes(search.toLowerCase()),
     )
-    .sort((a, b) => Number(match(b)?.eligible) - Number(match(a)?.eligible));
+    .sort(
+      (a, b) =>
+        Number(relevance(b) > 0) - Number(relevance(a) > 0) ||
+        Number(match(b)?.eligible) - Number(match(a)?.eligible) ||
+        relevance(b) - relevance(a),
+    );
   const history = entries.filter((e) =>
     ledger ? e.receipt : !selected || selected === e.gigId,
   );
   function post(d: FormData) {
-    const tags = d.getAll("skill") as Skill[];
+    if (challenge && !(Date.parse(input(d, "deadline")) > Date.now()))
+      return say("Entry deadline has passed. Choose a future date and time.");
+    const tags = chosenSkills(d);
     if (!challenge && !tags.length)
       return say("Choose at least one required skill.");
     void run(
@@ -401,7 +415,9 @@ export default function Dashboard() {
             {busy ? "Working…" : note}
           </div>
         )}
-        {overview && student && <EarningsCard total={total} />}
+        {overview && student && me.profileReady && (
+          <EarningsCard total={total} />
+        )}
         {overview && !student && (
           <section className="ink-dots rounded-[2rem] bg-ink text-paper p-8 space-y-6">
             <p className="eyebrow text-marigold">For employers</p>
@@ -426,7 +442,77 @@ export default function Dashboard() {
             </button>
           </section>
         )}
+
         {student && (overview || tab === "My Skills") && (
+          <section className={panel}>
+            <p className="eyebrow">Your profile · Self-declared</p>
+            <h2 className={title}>
+              {me.profileReady ? "Your skills" : "What are you good at?"}
+            </h2>
+            {overview && me.profileReady ? (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {!me.skills.length && (
+                    <p>Select skills for personalized recommendations.</p>
+                  )}
+                  {me.skills.map((s) => (
+                    <span className={pill} key={s}>
+                      {s}
+                    </span>
+                  ))}
+                </div>
+                <button
+                  className="btn btn-paper"
+                  onClick={() => go("My Skills")}
+                >
+                  Edit skills →
+                </button>
+              </>
+            ) : (
+              <form
+                className="space-y-5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const selected = chosenSkills(new FormData(e.currentTarget));
+                  void run(
+                    () => api.profile(selected),
+                    "Skills saved. Your recommendations are updated.",
+                    "Overview",
+                  );
+                }}
+              >
+                <SkillPicker
+                  key={JSON.stringify([me.id, me.skills])}
+                  legend="Select suggestions or add your own"
+                  initial={me.skills}
+                />
+                <p className="text-sm">
+                  We’ll show matching opportunities first. HTML, CSS and
+                  JavaScript still need a quiz pass for direct gigs.
+                </p>
+                <button className={button}>
+                  {me.profileReady ? "Save skills" : "Personalize my dashboard"}
+                </button>{" "}
+                {!me.profileReady && (
+                  <button
+                    type="button"
+                    className="btn btn-paper"
+                    onClick={() =>
+                      run(
+                        () => api.profile([]),
+                        "Add skills anytime from My Skills.",
+                        "Overview",
+                      )
+                    }
+                  >
+                    Skip for now
+                  </button>
+                )}
+              </form>
+            )}
+          </section>
+        )}
+        {student && (tab === "My Skills" || (overview && proof)) && (
           <section className={panel}>
             <p className="eyebrow">
               Skill identity · {proof?.passed.length ?? 0} of 3
@@ -461,7 +547,7 @@ export default function Dashboard() {
             ))}
             <p>
               {proof?.feedback ??
-                "Direct gigs require a skill check. Open challenges welcome everyone."}
+                "These three web skills have checks. Other skills are self-declared."}
             </p>
             {overview ? (
               <button
@@ -572,20 +658,13 @@ export default function Dashboard() {
             </label>
             {challenge && (
               <label>
-                Entry deadline · local time
+                Entry deadline · choose a future date and time (local)
                 <input required type="datetime-local" name="deadline" />
               </label>
             )}
-            <fieldset>
-              <legend>
-                {challenge ? "Skill tags (optional)" : "Required skills"}
-              </legend>
-              {skills.map((s, i) => (
-                <label key={s} className="choice">
-                  <input type="checkbox" value={s} name="skill" /> {labels[i]}
-                </label>
-              ))}
-            </fieldset>
+            <SkillPicker
+              legend={challenge ? "Skill tags (optional)" : "Required skills"}
+            />
             {!challenge && (
               <label className="choice">
                 <input type="checkbox" name="first" /> First earners only
@@ -648,6 +727,7 @@ export default function Dashboard() {
                       <div className="flex justify-between items-center">
                         <div>
                           <p className="eyebrow">
+                            {student && relevance(g) > 0 ? "For you · " : ""}
                             {mode(g)} ·{" "}
                             {g.status === "open" &&
                             g.deadline &&
@@ -668,7 +748,14 @@ export default function Dashboard() {
                       <p className="whitespace-pre-wrap">{g.description}</p>
                       <div className="flex gap-2 flex-wrap">
                         {g.skills.map((s) => (
-                          <span key={s} className={tag + " bg-paper"}>
+                          <span
+                            key={s}
+                            className={
+                              interests.has(s.toLowerCase())
+                                ? pill
+                                : tag + " bg-paper"
+                            }
+                          >
                             {s}
                           </span>
                         ))}
@@ -718,7 +805,7 @@ export default function Dashboard() {
                           className={button}
                           onClick={() => go("My Skills")}
                         >
-                          Check skills
+                          Manage skills
                         </button>
                       ) : null}
                     </div>
@@ -856,7 +943,7 @@ export default function Dashboard() {
                     </div>
                     {!open && (
                       <p>
-                        Passed · {e.proof.join(", ")}{" "}
+                        Web checks passed · {e.proof.join(", ") || "None"}{" "}
                         {e.pitch && " · " + e.pitch.days + " days"}
                       </p>
                     )}

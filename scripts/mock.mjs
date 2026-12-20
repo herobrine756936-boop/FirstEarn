@@ -28,18 +28,107 @@ const people = ["student", "peer", "employer", "other"].map((id, i) => ({
   role: i < 2 ? "student" : "employer",
   skills: [],
 }));
-const gigs = [],
+const examples = [
+  [
+    "challenge",
+    "Design a festival poster",
+    "Create a square poster for our student music night. Include the title ‘After Hours’ and a 6 pm start.",
+    500,
+    ["Poster design", "Canva"],
+  ],
+  [
+    "direct",
+    "Fix a mobile landing page",
+    "Make the signup button visible on small screens and tidy up the header.",
+    500,
+    ["HTML", "CSS"],
+  ],
+  [
+    "challenge",
+    "Name our student newsletter",
+    "Send a short name and a one-sentence pitch for a weekly campus events guide.",
+    250,
+    ["Copywriting", "Content writing"],
+  ],
+  [
+    "direct",
+    "Edit a 30-second campus reel",
+    "Cut our event clips into a vertical highlight reel with captions and share a preview link.",
+    750,
+    ["Video editing"],
+  ],
+  [
+    "challenge",
+    "Capture campus at sunset",
+    "Submit one original photograph of campus at golden hour, without faces or identifying details.",
+    400,
+    ["Photography"],
+  ],
+  [
+    "direct",
+    "Clean up the club budget",
+    "Organize expenses by category and add a monthly totals sheet. Submit a read-only spreadsheet link.",
+    450,
+    ["Excel"],
+  ],
+  [
+    "challenge",
+    "Plan our launch campaign",
+    "Write three short social posts inviting new students to the design club.",
+    350,
+    ["Social media", "Digital marketing"],
+  ],
+  [
+    "direct",
+    "Design a mobile checkout",
+    "Create a two-screen checkout prototype for a campus cafe and share the design link.",
+    900,
+    ["Figma"],
+  ],
+  [
+    "direct",
+    "Build an event registration form",
+    "Create a registration form with input validation and a confirmation screen.",
+    800,
+    ["HTML", "JavaScript"],
+  ],
+  [
+    "challenge",
+    "Sketch a mascot",
+    "Share an original sketch of a friendly mascot for our animation club.",
+    300,
+    ["Drawing", "Illustration"],
+  ],
+];
+const gigs = examples.map(
+    ([mode, title, description, amountInr, skills], i) => ({
+      id: uid(),
+      mode,
+      title,
+      description,
+      amountInr,
+      skills,
+      company: people[2 + (Math.floor(i / 2) % 2)].name,
+      firstOnly: i === 1,
+      status: "open",
+      deadline:
+        mode === "challenge"
+          ? new Date(Date.now() + (i + 2) * 86400000).toISOString()
+          : undefined,
+    }),
+  ),
   entries = [],
   proofs = new Map(),
   sessions = new Map();
 const fail = (status, code) => {
   throw { status, code };
 };
+const skillKey = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
 const validSkills = (x) =>
   Array.isArray(x) &&
   x.length &&
-  new Set(x).size === x.length &&
-  x.every((s) => skills.includes(s));
+  x.every((s) => typeof s === "string" && s.length <= 60 && skillKey(s)) &&
+  new Set(x.map(skillKey)).size === x.length;
 const first = (id) =>
   !entries.some((e) => e.owner === id && e.stage === "paid");
 const view = (u) => ({
@@ -116,7 +205,13 @@ function handle(req, b, set) {
     gigs.find((g) => g.id === id) ?? fail(404, "NOT_FOUND");
   const proof = () => proofs.get(u.id) ?? null;
   const match = (g) => {
-    const missing = g.skills.filter((s) => !proof()?.passed.includes(s));
+    const missing = g.skills.filter((s) =>
+      skills.includes(skillKey(s))
+        ? !proof()?.passed.includes(skillKey(s))
+        : !u.skills.some((x) => skillKey(x) === skillKey(s)),
+    );
+    const checks = missing.filter((s) => skills.includes(skillKey(s)));
+    const declared = missing.filter((s) => !skills.includes(skillKey(s)));
     if (g.mode === "challenge") {
       const eligible =
         g.status === "open" && Date.parse(g.deadline) > Date.now();
@@ -138,8 +233,13 @@ function handle(req, b, set) {
         : g.firstOnly && !first(u.id)
           ? "First earners only"
           : missing.length
-            ? "Pass " + missing.join(", ")
-            : "All required checks passed";
+            ? [
+                checks.length && "Pass the check for " + checks.join(", "),
+                declared.length && "Add to My Skills: " + declared.join(", "),
+              ]
+                .filter(Boolean)
+                .join(". ")
+            : "All skill requirements met";
     return {
       gigId: g.id,
       percent: Math.round(100 * (1 - missing.length / g.skills.length)),
@@ -157,8 +257,13 @@ function handle(req, b, set) {
       return view(u);
     case "POST /profile":
       guard(student);
-      if (!validSkills(b.skills)) fail(400, "INVALID");
-      u.skills = b.skills;
+      if (
+        !(Array.isArray(b.skills) && !b.skills.length) &&
+        !validSkills(b.skills)
+      )
+        fail(400, "INVALID");
+      u.skills = b.skills.map((s) => s.trim().replace(/\s+/g, " "));
+      u.profileReady = true;
       return view(u);
     case "GET /gigs":
       return gigs.filter((g) => student || g.company === u.name);
@@ -200,7 +305,7 @@ function handle(req, b, set) {
         company: u.name,
         status: "open",
       };
-      gigs.push(g);
+      gigs.unshift(g);
       return g;
     }
     case "GET /questions":
