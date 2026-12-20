@@ -270,8 +270,18 @@ export async function submission(data: FormData, g: Gig) {
     format === "video" || format === "audio"
       ? await readClip(data, format)
       : undefined;
-  const image = await readImage(data);
-  const file = await fileData(data, "original", format);
+  const upload = data.get("image");
+  const image =
+    upload instanceof File && /\.(png|jpe?g|webp|pdf)$/i.test(upload.name)
+      ? await readImage(data)
+      : undefined;
+  const file =
+    upload instanceof File &&
+    fileTypes(format)
+      .split(",")
+      .includes("." + upload.name.split(".").pop()?.toLowerCase())
+      ? await fileData(data, "image", format)
+      : undefined;
   const text = get(data, "text");
   if (!clip && !image && !text)
     throw Error("Include a preview or an anonymous excerpt.");

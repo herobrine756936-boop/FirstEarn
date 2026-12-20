@@ -294,11 +294,40 @@ export default function Dashboard() {
   const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
   const key = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
   const interests = new Set(me.skills.map(key));
-  const matched = (g: Gig) => g.skills.filter((x) => interests.has(key(x)));
+  const analytics = [
+    "business analytics",
+    "business and analytics",
+    "business & analytics",
+    "business & data",
+    "business and data",
+    "business analysis",
+    "business and analysis",
+    "businnes and analytics",
+  ];
+  const related = [
+    ...analytics,
+    "data analytics",
+    "data analysis",
+    "excel",
+    "microsoft excel",
+    "power bi",
+    "tableau",
+    "google sheets",
+    "spreadsheets",
+  ];
+  const matchesSkill = (tag: string) =>
+    interests.has(key(tag)) ||
+    [...interests].some(
+      (x) =>
+        (analytics.includes(x) && related.includes(key(tag))) ||
+        (related.includes(x) && analytics.includes(key(tag))),
+    );
+  const matched = (g: Gig) => g.skills.filter(matchesSkill);
   const visible = gigs.filter(
     (g) =>
       (!student ||
         (g.status === "open" &&
+          (!interests.size || matched(g).length > 0) &&
           (!g.deadline || Date.parse(g.deadline) > now))) &&
       (filter === "All" || mode(g) === filter) &&
       [g.title, g.company, g.description, ...g.skills]
@@ -466,9 +495,10 @@ export default function Dashboard() {
           >
             <h2 className={title}>What do you do?</h2>
             <p>
-              Gigs with matching tags appear first. When you apply for a direct
-              gig, the employer sees the matching skills you selected at that
-              time. You can apply without adding any skills.
+              Choose skills to see only related gigs. Clear your skills to
+              browse all gigs. When you apply for a direct gig, the employer
+              sees the matching skills you selected at that time. You can apply
+              without adding any skills.
             </p>
             <SkillPicker
               initial={me.skills}
@@ -675,16 +705,19 @@ export default function Dashboard() {
             </div>
             {student && interests.size > 0 && (
               <p className="text-sm">
-                {visible.some((g) => matched(g).length)
-                  ? "Gigs matching your skills appear first."
-                  : "No matching tags yet. Showing all available results."}
+                Filtered by your skills ·{" "}
+                <button className="underline" onClick={() => go("My Skills")}>
+                  Edit skills
+                </button>
               </p>
-            )}
+            )}{" "}
             {!visible.length && (
               <p className={panel}>
                 No gigs here yet.{" "}
                 {student
-                  ? "Refresh after an employer publishes a task."
+                  ? interests.size
+                    ? "No gigs match your skills and current filters."
+                    : "Refresh after an employer publishes a task."
                   : "Post a gig or try another search."}
               </p>
             )}
@@ -730,7 +763,7 @@ export default function Dashboard() {
                           <span
                             key={s}
                             className={
-                              student && interests.has(key(s))
+                              student && matchesSkill(s)
                                 ? pill
                                 : tag + " bg-paper"
                             }

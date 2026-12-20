@@ -19,6 +19,10 @@ export const categories: Record<string, string[]> = {
   ],
   Writing: ["Copywriting", "Content writing", "Proofreading", "Translation"],
   "Business & data": [
+    "Business analytics",
+    "Data analytics",
+    "Power BI",
+    "Tableau",
     "Excel",
     "PowerPoint",
     "Data entry",

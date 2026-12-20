@@ -125,7 +125,7 @@ export function WorkFields({
         {!open
           ? "Your approach"
           : media || format === "image"
-            ? "Notes (optional)"
+            ? "Description (optional)"
             : format === "code"
               ? "Your code"
               : format === "data"
@@ -210,18 +210,36 @@ export function WorkFields({
       ) : null}
       {!media && (
         <label>
-          {open ? "Solution image" : "Previous work screenshot (optional)"} ·
-          JPG, PNG or WebP
+          {open ? "Solution file" : "Previous work screenshot (optional)"} ·{" "}
+          {open
+            ? Array.from(
+                new Set([
+                  ...fileTypes(format).split(","),
+                  ".jpg",
+                  ".jpeg",
+                  ".png",
+                  ".webp",
+                  ".pdf",
+                ]),
+              ).join(", ")
+            : "JPG, PNG, WebP or PDF"}
           <input
             type="file"
             name="image"
             required={open && format === "image"}
-            accept="image/png,image/jpeg,image/webp,application/pdf"
+            accept={
+              "image/png,image/jpeg,image/webp,application/pdf" +
+              (open ? "," + fileTypes(format) : "")
+            }
             onChange={async (e) => {
               const file = e.target.files?.[0];
               warn("");
               set("");
               if (!file) return;
+              if (open && !/\.(jpg|jpeg|webp|png|pdf)$/i.test(file.name)) {
+                warn("Include an anonymous excerpt above for review.");
+                return;
+              }
               const d = new FormData();
               d.set("image", file);
               try {
@@ -240,16 +258,6 @@ export function WorkFields({
           className="h-56 rounded-xl bg-contain bg-no-repeat bg-center bg-card"
           style={{ backgroundImage: "url(" + src + ")" }}
         />
-      )}
-      {open && !media && (
-        <label>
-          Original for winner selection (optional) · {fileTypes(format)}
-          <input type="file" name="original" accept={fileTypes(format)} />
-          <small>
-            Include an anonymous excerpt or screenshot for review. Only a
-            winning original is released to the employer. Max 20 MB.
-          </small>
-        </label>
       )}
       {broken && (
         <input
