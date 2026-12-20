@@ -1,0 +1,1085 @@
+"use client";
+import Link from "next/link";
+import { useState, useEffect, useRef, type CSSProperties } from "react";
+import {
+  LayoutGrid,
+  Compass,
+  FileText,
+  Wallet,
+  Medal,
+  Plus,
+  RefreshCw,
+  LogOut,
+  Sparkles,
+  ArrowRight,
+} from "lucide-react";
+import { Wordmark, MatchRing, Stamp } from "@/components/firstearn/brand";
+import { api } from "@/lib/api";
+import {
+  ApiError,
+  type Gig,
+  type Entry,
+  type Me,
+  type Skill,
+  type Match,
+  type Proof,
+  type Question,
+} from "@/lib/gigs";
+import { cn } from "@/lib/utils";
+import { formatRupees as money } from "@/data/gigs";
+
+type State = {
+  me: Me;
+  gigs: Gig[];
+  entries: Entry[];
+  matches: Match[];
+  proof: Proof | null;
+  questions: Question[];
+};
+const skills: Skill[] = ["html", "css", "javascript"];
+const modes = ["All", "Open Challenge", "Direct Gig"];
+const labels = ["HTML", "CSS", "JavaScript"];
+const mode = (g: Gig) => modes[g.mode === "challenge" ? 1 : 2];
+const input = (data: FormData, key: string) =>
+  String(data.get(key) ?? "").trim();
+const time = (s: string) =>
+  new Date(s).toLocaleString("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+const button = "btn btn-ink";
+const panel = "ticket p-6 sm:p-8 space-y-5";
+const title = "font-display text-3xl font-bold tracking-tight leading-tight";
+const tag =
+  "inline-block rounded-full border border-ink/40 px-3 py-1 text-xs font-mono";
+const pill = tag + " bg-mint";
+async function snapshot(): Promise<State> {
+  const me = await api.me();
+  const gigs = await api.gigs();
+  if (me.role === "employer")
+    return {
+      me,
+      gigs,
+      entries: (
+        await Promise.all(gigs.map((g) => api.applicants(g.id)))
+      ).flat(),
+      matches: [],
+      proof: null,
+      questions: [],
+    };
+  const [entries, matches, proof, questions] = await Promise.all([
+    api.mine(),
+    api.matches(),
+    api.proof(),
+    api.questions(),
+  ]);
+  return { me, gigs, entries, matches, proof, questions };
+}
+
+// Re-encode previews without original filenames or camera metadata.
+async function image(data: FormData) {
+  const f = data.get("image");
+  if (!(f instanceof File) || !f.size) return;
+  if (
+    f.size > 8000000 ||
+    !["image/jpeg", "image/png", "image/webp"].includes(f.type)
+  )
+    throw Error("Choose a JPG, PNG or WebP under 8 MB.");
+  const bitmap = await createImageBitmap(f);
+  const canvas = document.createElement("canvas");
+  const ratio = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
+  canvas.width = bitmap.width * ratio;
+  canvas.height = bitmap.height * ratio;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
+export default function Dashboard() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, []);
+  const [state, set] = useState<State | null>();
+  const [tab, change] = useState("Overview");
+  const [selected, select] = useState("");
+  const [search, query] = useState("");
+  const [filter, choose] = useState("All");
+  const [challenge, toggle] = useState(true);
+  const [note, say] = useState("");
+  const [busy, lock] = useState(false);
+  const version = useRef(0);
+  useEffect(() => {
+    let mounted = true;
+    async function refresh() {
+      const id = ++version.current;
+      try {
+        const data = await snapshot();
+        if (mounted && id === version.current) set(data);
+      } catch (e) {
+        if (!mounted || id !== version.current) return;
+        if (e instanceof ApiError && e.status === 401) set(null);
+        else {
+          set((old) => old ?? null);
+          say("Unable to refresh. Check the mock server and try again.");
+        }
+      }
+    }
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      mounted = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  function go(page: string, id = "") {
+    change(page);
+    select(id);
+    say("");
+    query("");
+    choose("All");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  async function run(
+    action: () => Promise<unknown>,
+    message: string,
+    page?: string,
+  ) {
+    if (busy) return;
+    lock(true);
+    say("");
+    version.current++;
+    try {
+      await action();
+      const data = await snapshot();
+      version.current++;
+      set(data);
+      if (page) go(page);
+      say(message);
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 401) set(null);
+        say(
+          e.status === 401
+            ? "Sign in with a demo account."
+            : e.code === "INVALID"
+              ? "Check your fields and remove contact details from anonymous entries."
+              : e.message,
+        );
+      } else say(e instanceof Error ? e.message : "Please try again.");
+    } finally {
+      lock(false);
+    }
+  }
+  if (state === undefined)
+    return (
+      <main className="p-10">
+        <Wordmark /> Loading workspace…
+      </main>
+    );
+  if (!state) {
+    const employer =
+      new URLSearchParams(location.search).get("role") === "employer";
+    return (
+      <main className="work paper-dots min-h-screen grid place-items-center p-5">
+        <form
+          className={panel + " w-full max-w-lg shadow-[6px_6px_var(--ink)]"}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const d = new FormData(e.currentTarget);
+            void run(
+              () => api.login(input(d, "email"), input(d, "password")),
+              "",
+              "Overview",
+            );
+          }}
+        >
+          <Link href="/">
+            <Wordmark />
+          </Link>
+          <p className="eyebrow">Demo access · Simulated payments</p>
+          <h1 className="display text-6xl font-extrabold">
+            {employer ? "Find talent." : "Your turn."}
+          </h1>
+          <label>
+            Choose your workspace
+            <select
+              name="email"
+              defaultValue={(employer ? "employer" : "student") + "@demo.test"}
+            >
+              {[
+                "Riya · Student",
+                "Dev · Student",
+                "Campus Club · Employer",
+                "Design Club · Employer",
+              ].map((x, i) => (
+                <option
+                  key={x}
+                  value={
+                    ["student", "peer", "employer", "other"][i] + "@demo.test"
+                  }
+                >
+                  {x}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Demo password
+            <input
+              type="password"
+              name="password"
+              defaultValue="demo"
+              required
+            />
+          </label>
+          <button disabled={busy} className="btn btn-marigold w-full">
+            Sign in <ArrowRight size={16} />
+          </button>
+          <p role="status">{note}</p>
+        </form>
+      </main>
+    );
+  }
+  const { me, gigs, entries, matches, proof, questions } = state;
+  const student = me.role === "student";
+  const tabs = student
+    ? ["Overview", "Explore Gigs", "My Skills", "Applications", "Earnings"]
+    : ["Overview", "Post a Gig", "My Gigs", "Review", "Payments"];
+  const total = Array.from(
+    new Map(
+      entries.flatMap((e) =>
+        e.receipt ? [[e.receipt.id, e.receipt.amountInr] as const] : [],
+      ),
+    ).values(),
+  ).reduce((a, b) => a + b, 0);
+  const overview = tab === tabs[0],
+    ledger = tab === tabs[4];
+  const postings = tab === tabs[student ? 1 : 2];
+  const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
+  const visible = gigs
+    .filter(
+      (g) =>
+        (!student ||
+          (g.status === "open" &&
+            (!g.deadline || Date.parse(g.deadline) > now))) &&
+        (filter === "All" || mode(g) === filter) &&
+        [g.title, g.company, g.description, ...g.skills]
+          .join(" ")
+          .toLowerCase()
+          .includes(search.toLowerCase()),
+    )
+    .sort((a, b) => Number(match(b)?.eligible) - Number(match(a)?.eligible));
+  const history = entries.filter((e) =>
+    ledger ? e.receipt : !selected || selected === e.gigId,
+  );
+  function post(d: FormData) {
+    const tags = d.getAll("skill") as Skill[];
+    if (!challenge && !tags.length)
+      return say("Choose at least one required skill.");
+    void run(
+      () =>
+        api.postGig({
+          mode: challenge ? "challenge" : "direct",
+          skills: tags,
+          title: input(d, "title"),
+          description: input(d, "description"),
+          amountInr: Number(d.get("amount")),
+          firstOnly: !challenge && d.has("first"),
+          deadline: challenge
+            ? new Date(input(d, "deadline")).toISOString()
+            : undefined,
+        }),
+      "Published. Students can now see your gig.",
+      "My Gigs",
+    );
+  }
+  return (
+    <div
+      aria-busy={busy}
+      className="work lg:grid lg:grid-cols-[17rem_minmax(0,1fr)]"
+    >
+      <aside className="ink-dots sticky top-0 z-30 flex flex-col bg-sidebar p-4 text-sidebar-foreground lg:h-screen lg:p-6">
+        <div className="flex items-center justify-between">
+          <Link href="/">
+            <Wordmark inverted />
+          </Link>
+          <button
+            aria-label="Log out"
+            disabled={busy}
+            onClick={async () => {
+              try {
+                await api.logout();
+                version.current++;
+                set(null);
+                go("Overview");
+              } catch {
+                say("Could not sign out. Check the server.");
+              }
+            }}
+          >
+            <LogOut size={18} />
+          </button>
+        </div>
+        <p className="eyebrow mt-12 hidden lg:block opacity-60">
+          {me.role} workspace
+        </p>
+        <nav className="flex gap-1 mt-4 overflow-auto lg:flex-col">
+          {tabs.map((x, i) => {
+            const Icon = (
+              student
+                ? [LayoutGrid, Compass, Medal, FileText, Wallet]
+                : [LayoutGrid, Plus, Compass, FileText, Wallet]
+            )[i];
+            return (
+              <button
+                key={x}
+                onClick={() => go(x)}
+                className={cn(
+                  "flex shrink-0 items-center gap-2 rounded-xl p-3 text-sm font-semibold",
+                  tab === x
+                    ? "bg-marigold text-ink"
+                    : "hover:bg-sidebar-accent",
+                )}
+              >
+                <Icon size={16} />
+                {x}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="mt-auto hidden lg:block">
+          <div className="rounded-2xl bg-sidebar-accent p-4 mb-6">
+            <p className="eyebrow text-marigold mb-2">Next up</p>
+            <button
+              className="font-display text-lg font-bold text-left"
+              onClick={() => go(student ? "Explore Gigs" : "Post a Gig")}
+            >
+              {student
+                ? "Find your next opportunity"
+                : "Give someone a first break"}{" "}
+              ↗
+            </button>
+          </div>
+          <b>{me.name}</b>
+          <p className="text-xs opacity-70">Demo · Simulated payments</p>
+        </div>
+      </aside>
+      <main className="mx-auto w-full max-w-6xl space-y-7 p-5 sm:p-10">
+        <header className="flex items-center gap-3 justify-between">
+          <div>
+            <p className="eyebrow mb-3">
+              {me.role} · {me.name}
+            </p>
+            <h1 className="display text-[clamp(2.7rem,5vw,5rem)] font-extrabold">
+              {overview ? (
+                <>
+                  Hello, <i className="font-medium">{me.name}.</i>
+                </>
+              ) : (
+                tab
+              )}
+            </h1>
+          </div>
+          <button
+            aria-label="Refresh"
+            className="rounded-full border p-3"
+            onClick={() => run(async () => {}, "Updated.")}
+          >
+            <RefreshCw size={18} />
+          </button>
+        </header>
+        {(note || busy) && (
+          <div
+            role="status"
+            className="sticky top-32 lg:top-4 z-20 bg-marigold border rounded-2xl p-3 font-medium"
+          >
+            {busy ? "Working…" : note}
+          </div>
+        )}
+        {overview && student && <EarningsCard total={total} />}
+        {overview && !student && (
+          <section className="ink-dots rounded-[2rem] bg-ink text-paper p-8 space-y-6">
+            <p className="eyebrow text-marigold">For employers</p>
+            <h2 className="display text-5xl sm:text-7xl font-extrabold">
+              Give someone their <i className="text-marigold">first break.</i>
+            </h2>
+            <p>
+              {
+                gigs.filter(
+                  (g) =>
+                    g.status === "open" &&
+                    (!g.deadline || Date.parse(g.deadline) > now),
+                ).length
+              }{" "}
+              open · {entries.length} entries · {money(total)} simulated payouts
+            </p>
+            <button
+              className="btn btn-marigold"
+              onClick={() => go("Post a Gig")}
+            >
+              Post a Gig <Plus size={18} />
+            </button>
+          </section>
+        )}
+        {student && (overview || tab === "My Skills") && (
+          <section className={panel}>
+            <p className="eyebrow">
+              Skill identity · {proof?.passed.length ?? 0} of 3
+            </p>
+            <h2 className={title}>What you’ve proven</h2>
+            {skills.map((s, i) => (
+              <div
+                key={s}
+                className="flex items-center gap-4 border-b border-dashed border-ink/20 pb-4"
+              >
+                <b
+                  className={cn(
+                    "rounded-2xl border p-3",
+                    ["bg-persimmon", "bg-mint", "bg-marigold"][i],
+                  )}
+                >
+                  {["</>", "#", "JS"][i]}
+                </b>
+                <strong>{labels[i]}</strong>
+                <span
+                  className={
+                    "ml-auto " + (proof?.passed.includes(s) ? pill : tag)
+                  }
+                >
+                  {proof?.passed.includes(s)
+                    ? "Passed"
+                    : proof
+                      ? "Practice"
+                      : "Untested"}
+                </span>
+              </div>
+            ))}
+            <p>
+              {proof?.feedback ??
+                "Direct gigs require a skill check. Open challenges welcome everyone."}
+            </p>
+            {overview ? (
+              <button
+                className="btn btn-paper w-full"
+                onClick={() => go("My Skills")}
+              >
+                Take skill check →
+              </button>
+            ) : (
+              <form
+                className="space-y-6"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const d = new FormData(e.currentTarget);
+                  void run(
+                    () =>
+                      api.assess(
+                        Object.fromEntries(
+                          questions.map((q) => [q.id, Number(d.get(q.id))]),
+                        ),
+                      ),
+                    "Results updated. Check your matches.",
+                  );
+                }}
+              >
+                {questions.map((q) => (
+                  <fieldset key={q.id}>
+                    <legend className="mb-3 font-semibold">{q.prompt}</legend>
+                    {q.options.map((o, i) => (
+                      <label key={o} className="choice">
+                        <input required type="radio" name={q.id} value={i} />{" "}
+                        {o}
+                      </label>
+                    ))}
+                  </fieldset>
+                ))}
+                <button className={button}>Check answers</button>{" "}
+                <button
+                  type="button"
+                  onClick={() => go("Explore Gigs")}
+                  className="btn btn-marigold"
+                >
+                  View matches
+                </button>
+              </form>
+            )}
+          </section>
+        )}
+
+        {!student && tab === "Post a Gig" && (
+          <form
+            className={panel}
+            onSubmit={(e) => {
+              e.preventDefault();
+              post(new FormData(e.currentTarget));
+            }}
+          >
+            <div className="grid sm:grid-cols-2 gap-4">
+              {modes.slice(1).map((x, i) => (
+                <button
+                  key={x}
+                  type="button"
+                  onClick={() => toggle(!i)}
+                  className={cn(
+                    "rounded-2xl border p-5 text-left",
+                    challenge === !i
+                      ? "bg-marigold shadow-[4px_4px_var(--ink)]"
+                      : "bg-paper",
+                  )}
+                >
+                  <strong className={title}>{x}</strong>
+                  <p className="mt-2">
+                    {i
+                      ? "Choose a student before work begins."
+                      : "Compare completed entries and reward one winner."}
+                  </p>
+                </button>
+              ))}
+            </div>
+            <label>
+              Task title
+              <input
+                name="title"
+                required
+                maxLength={100}
+                placeholder="Design a campus festival poster"
+              />
+            </label>
+            <label>
+              Brief & deliverables
+              <textarea
+                name="description"
+                rows={4}
+                required
+                maxLength={2000}
+                placeholder="Describe the task, constraints and what makes a good solution."
+              />
+            </label>
+            <label>
+              {challenge ? "Winner’s reward" : "Budget"} (₹)
+              <input
+                type="number"
+                required
+                min={1}
+                name="amount"
+                defaultValue="500"
+              />
+            </label>
+            {challenge && (
+              <label>
+                Entry deadline · local time
+                <input required type="datetime-local" name="deadline" />
+              </label>
+            )}
+            <fieldset>
+              <legend>
+                {challenge ? "Skill tags (optional)" : "Required skills"}
+              </legend>
+              {skills.map((s, i) => (
+                <label key={s} className="choice">
+                  <input type="checkbox" value={s} name="skill" /> {labels[i]}
+                </label>
+              ))}
+            </fieldset>
+            {!challenge && (
+              <label className="choice">
+                <input type="checkbox" name="first" /> First earners only
+              </label>
+            )}
+            <button className={button}>Publish gig →</button>
+          </form>
+        )}
+        {(overview || postings) && (
+          <>
+            <div className="flex flex-wrap justify-between gap-4">
+              <h2 className={title}>
+                {student ? "Find your next gig" : "Your listings"}
+              </h2>
+              <input
+                type="search"
+                aria-label="Search gigs"
+                placeholder="Search by skill, company or task"
+                className="sm:max-w-sm"
+                value={search}
+                onChange={(e) => query(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {modes.map((m) => (
+                <button
+                  key={m}
+                  className={
+                    "btn btn-sm " + (filter === m ? "btn-ink" : "btn-paper")
+                  }
+                  onClick={() => choose(m)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            {!visible.length && (
+              <p className={panel}>
+                No gigs here yet.{" "}
+                {student
+                  ? "Refresh after an employer publishes a task."
+                  : "Post a gig or try another search."}
+              </p>
+            )}
+            <div className="grid xl:grid-cols-2 gap-6">
+              {visible.map((g, i) => {
+                const open = g.mode === "challenge",
+                  m = match(g),
+                  mine = entries.filter((e) => e.gigId === g.id);
+                return (
+                  <article
+                    key={g.id}
+                    className={cn(
+                      "ticket flex flex-col",
+                      i === 0 &&
+                        "xl:col-span-2 !bg-marigold shadow-[5px_5px_var(--ink)]",
+                    )}
+                  >
+                    <div className="space-y-4 p-6 flex-1">
+                      <div className="flex justify-between items-center">
+                        <div>
+                          <p className="eyebrow">
+                            {mode(g)} ·{" "}
+                            {g.status === "open" &&
+                            g.deadline &&
+                            Date.parse(g.deadline) <= now
+                              ? "Closed for review"
+                              : g.status}
+                          </p>
+                          <b>{g.company}</b>
+                        </div>
+                        {m && !open && (
+                          <div className="text-center">
+                            <MatchRing value={m.percent} />
+                            <small>% match</small>
+                          </div>
+                        )}
+                      </div>
+                      <h3 className={title}>{g.title}</h3>
+                      <p className="whitespace-pre-wrap">{g.description}</p>
+                      <div className="flex gap-2 flex-wrap">
+                        {g.skills.map((s) => (
+                          <span key={s} className={tag + " bg-paper"}>
+                            {s}
+                          </span>
+                        ))}
+                        {g.firstOnly && (
+                          <span className={pill}>First earners only</span>
+                        )}
+                      </div>
+                      {g.deadline && (
+                        <p>
+                          Until {time(g.deadline)} · One winner · May close
+                          early
+                        </p>
+                      )}
+                      {m && <p className="text-sm">{m.reason}</p>}
+                    </div>
+                    <div className="perforation flex flex-wrap gap-3 justify-between p-6 items-center">
+                      <strong className="font-display text-4xl font-extrabold">
+                        {money(g.amountInr)}
+                      </strong>
+                      {!student ? (
+                        <button
+                          className={button}
+                          onClick={() => go("Review", g.id)}
+                        >
+                          Review ({mine.length}) →
+                        </button>
+                      ) : mine.length ? (
+                        <button
+                          className={button}
+                          onClick={() => go("Applications", g.id)}
+                        >
+                          View entry →
+                        </button>
+                      ) : m?.eligible ? (
+                        <button
+                          className={button}
+                          onClick={() => select(selected === g.id ? "" : g.id)}
+                        >
+                          {selected === g.id
+                            ? "Cancel"
+                            : open
+                              ? "Enter challenge"
+                              : "Apply now"}
+                        </button>
+                      ) : !open && m?.missing.length ? (
+                        <button
+                          className={button}
+                          onClick={() => go("My Skills")}
+                        >
+                          Check skills
+                        </button>
+                      ) : null}
+                    </div>
+                    {student &&
+                      selected === g.id &&
+                      !mine.length &&
+                      m?.eligible && (
+                        <form
+                          className="m-4 p-5 rounded-2xl space-y-4 bg-paper"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const data = new FormData(e.currentTarget);
+                            void run(
+                              async () => {
+                                const sample = await image(data),
+                                  text = input(data, "text");
+                                if (open && !sample && !text)
+                                  throw Error(
+                                    "Provide a solution or an image.",
+                                  );
+                                return open
+                                  ? api.enter(g.id, { text, image: sample })
+                                  : api.apply(g.id, {
+                                      approach: text,
+                                      days: Number(data.get("days")),
+                                      sample,
+                                    });
+                              },
+                              "Entry sent for anonymous review.",
+                              "Applications",
+                            );
+                          }}
+                        >
+                          <p className="eyebrow">Anonymous review</p>
+                          <p>
+                            Leave names, signatures, links and contact details
+                            out of your text and images.{" "}
+                            {open ? "Only one entry earns the reward." : ""}
+                          </p>
+                          <label>
+                            {open ? "Your solution" : "Your approach"}
+                            <textarea
+                              required={!open}
+                              maxLength={1500}
+                              rows={4}
+                              name="text"
+                            />
+                          </label>
+                          {!open && (
+                            <label>
+                              Delivery time in days
+                              <input
+                                name="days"
+                                type="number"
+                                min={1}
+                                max={365}
+                                required
+                              />
+                            </label>
+                          )}
+                          <label>
+                            {open
+                              ? "Solution image"
+                              : "Previous work sample (optional)"}{" "}
+                            · JPG, PNG or WebP
+                            <input
+                              type="file"
+                              name="image"
+                              accept="image/png,image/jpeg,image/webp"
+                            />
+                          </label>
+                          <button className={button}>
+                            {open ? "Submit solution" : "Send application"}
+                          </button>
+                        </form>
+                      )}
+                  </article>
+                );
+              })}
+            </div>
+          </>
+        )}
+        {(ledger || tab === tabs[3]) && (
+          <>
+            {ledger && (
+              <div className="bg-marigold rounded-3xl border p-7">
+                <p className="eyebrow">Simulated total</p>
+                <strong className="display text-6xl">{money(total)}</strong>
+              </div>
+            )}
+            {selected && (
+              <button className="btn btn-paper" onClick={() => select("")}>
+                Show all entries
+              </button>
+            )}
+            {!history.length && (
+              <p className={panel}>
+                Nothing here yet. Check back after{" "}
+                {ledger ? "a payout." : "the first entry."}
+              </p>
+            )}
+            <div className="grid xl:grid-cols-2 gap-5">
+              {history.map((e) => {
+                const g = gigs.find((x) => x.id === e.gigId)!;
+                const open = g.mode === "challenge",
+                  pic = e.solution?.image || e.pitch?.sample;
+                const award = () => {
+                  if (
+                    confirm(
+                      "Choose this winner and issue " +
+                        money(g.amountInr) +
+                        " in simulated earnings? This closes the challenge.",
+                    )
+                  )
+                    void run(
+                      () => api.award(e.id),
+                      "Winner selected. Simulated receipt issued.",
+                    );
+                };
+                return (
+                  <article className={panel} key={e.id}>
+                    <p className="eyebrow">
+                      {mode(g)} · {money(g.amountInr)}
+                    </p>
+                    <h2 className={title}>{g.title}</h2>
+                    <div className="flex justify-between gap-2">
+                      <b>{student ? g.company : (e.studentName ?? e.alias)}</b>
+                      <span className={pill}>
+                        {open && e.stage === "rejected"
+                          ? "Not selected"
+                          : open && e.stage === "paid"
+                            ? "Winner · paid"
+                            : e.stage}
+                      </span>
+                    </div>
+                    {!open && (
+                      <p>
+                        Passed · {e.proof.join(", ")}{" "}
+                        {e.pitch && " · " + e.pitch.days + " days"}
+                      </p>
+                    )}
+                    <p className="whitespace-pre-wrap">
+                      {e.solution?.text || e.pitch?.approach}
+                    </p>
+                    {pic && (
+                      <figure>
+                        <figcaption className="eyebrow mb-2">
+                          {open ? "Solution" : "Previous work"}
+                        </figcaption>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          className="w-full rounded-xl border"
+                          src={pic}
+                          alt={open ? "Submitted solution" : "Previous work"}
+                        />
+                      </figure>
+                    )}
+                    {e.workUrl && (
+                      <a
+                        className="underline"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href={e.workUrl}
+                      >
+                        Review submitted work ↗
+                      </a>
+                    )}
+                    {student && e.stage === "hired" && (
+                      <form
+                        onSubmit={(ev) => {
+                          ev.preventDefault();
+                          const url = input(
+                            new FormData(ev.currentTarget),
+                            "url",
+                          );
+                          void run(
+                            () => api.submit(e.id, url),
+                            "Work submitted.",
+                          );
+                        }}
+                      >
+                        <label>
+                          HTTPS work link
+                          <input
+                            type="url"
+                            name="url"
+                            pattern="https://.+"
+                            required
+                          />
+                        </label>
+                        <button className={button + " mt-3"}>
+                          Submit work
+                        </button>
+                      </form>
+                    )}
+                    {!student && e.stage === "applied" && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          className={button}
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Hire this candidate and reject other applications?",
+                              )
+                            )
+                              void run(
+                                () => api.hire(e.id),
+                                "Candidate hired.",
+                              );
+                          }}
+                        >
+                          Hire
+                        </button>
+                        <button
+                          className="btn btn-paper"
+                          onClick={() =>
+                            run(() => api.reject(e.id), "Application rejected.")
+                          }
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                    {!student && e.stage === "submitted" && (
+                      <button
+                        className="btn btn-marigold"
+                        onClick={
+                          open
+                            ? award
+                            : () =>
+                                run(
+                                  () => api.approve(e.id),
+                                  "Approved. Simulated receipt issued.",
+                                )
+                        }
+                      >
+                        {open ? "Select winner" : "Approve work"} ·{" "}
+                        {money(g.amountInr)}
+                      </button>
+                    )}
+                    {e.receipt && (
+                      <div className="bg-marigold p-5 rounded-2xl">
+                        <p className="eyebrow">Simulated receipt</p>
+                        <strong className={title}>
+                          {money(e.receipt.amountInr)}
+                        </strong>
+                        <p>{time(e.receipt.paidAt)}</p>
+                        <small>{e.receipt.id}</small>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+const confetti: Array<{ className: string; rotate: number; delay: string }> = [
+  {
+    className: "top-[14%] left-[46%] h-3 w-6 rounded-full bg-persimmon",
+    rotate: 24,
+    delay: "0s",
+  },
+  {
+    className: "top-[30%] right-[30%] size-3 rounded-full bg-mint",
+    rotate: 0,
+    delay: "-1.2s",
+  },
+  {
+    className: "top-[52%] left-[58%] h-2.5 w-7 rounded-full bg-lilac",
+    rotate: -32,
+    delay: "-2.4s",
+  },
+  {
+    className: "top-[10%] right-[10%] size-4 rounded-sm bg-marigold",
+    rotate: 18,
+    delay: "-0.6s",
+  },
+  {
+    className: "top-[62%] right-[8%] h-2.5 w-5 rounded-full bg-peacock",
+    rotate: 52,
+    delay: "-3.1s",
+  },
+  {
+    className: "top-[44%] left-[40%] size-2.5 rounded-full bg-paper",
+    rotate: 0,
+    delay: "-1.8s",
+  },
+];
+
+function EarningsCard({ total }: { total: number }) {
+  return (
+    <section
+      aria-labelledby="earnings-title"
+      className="animate-rise ink-dots relative isolate flex flex-col overflow-hidden rounded-[2rem] border-[1.5px] border-ink bg-ink text-paper xl:col-span-7"
+      style={{ animationDelay: "80ms" }}
+    >
+      <div
+        aria-hidden="true"
+        className="absolute -top-32 -right-24 -z-10 size-96 rounded-full opacity-60 blur-3xl"
+        style={{
+          background: "color-mix(in oklab, var(--marigold) 45%, transparent)",
+        }}
+      />
+      {total > 0 &&
+        confetti.map((piece) => (
+          <span
+            key={piece.className}
+            aria-hidden="true"
+            className={cn("animate-confetti absolute", piece.className)}
+            style={
+              {
+                "--r": `${piece.rotate}deg`,
+                animationDelay: piece.delay,
+              } as CSSProperties
+            }
+          />
+        ))}
+
+      <div className="relative flex-1 p-7 sm:p-9">
+        <div className="flex items-center justify-between gap-4">
+          <h2 id="earnings-title" className="eyebrow text-paper/60">
+            Total earnings
+          </h2>
+          <span className="rounded-full border border-paper/25 px-3 py-1 font-mono text-[0.68rem] text-paper/75">
+            Simulated
+          </span>
+        </div>
+
+        <p className="display mt-8 text-[clamp(3rem,12vw,10rem)] font-extrabold text-marigold">
+          {money(total)}
+        </p>
+
+        <div className="hidden md:block absolute right-5 bottom-5 rotate-12 text-marigold sm:right-9 sm:bottom-7">
+          <div className="animate-pop" style={{ animationDelay: "500ms" }}>
+            <Stamp
+              ring={
+                total
+                  ? "FIRST EARNING · UNLOCKED · FIRST EARNING ·"
+                  : "FIRST EARNING · YOUR TURN ·"
+              }
+              size={124}
+            >
+              <Sparkles
+                className="size-9"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+            </Stamp>
+          </div>
+        </div>
+
+        <p className="mt-4 max-w-[16rem] text-paper/75 text-pretty sm:max-w-xs">
+          {total
+            ? "You earned it with your skills."
+            : "Your first earning starts here."}
+        </p>
+      </div>
+    </section>
+  );
+}
