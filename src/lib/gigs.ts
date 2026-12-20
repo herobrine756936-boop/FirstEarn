@@ -1,0 +1,53 @@
+// FirstEarn v1. Browser-safe. B1 maintains this file after team approval.
+export type Role = "student" | "employer"
+export type Skill = "html" | "css" | "javascript"
+export type Me = { id:string; name:string; role:Role; skills:Skill[]; firstEligible:boolean }
+export type NewGig = { title:string; description:string; amountInr:number; skills:Skill[]; firstOnly:boolean }
+export type Gig = NewGig & { id:string; company:string; status:"open"|"assigned"|"completed" }
+export type Question = { id:string; skill:Skill; prompt:string; options:string[] }
+export type Proof = { passed:Skill[]; gaps:Skill[]; feedback:string }
+export type Match = { gigId:string; percent:number; missing:Skill[]; eligible:boolean; reason:string }
+export type Stage = "applied"|"rejected"|"hired"|"submitted"|"paid"
+export type Receipt = { id:string; amountInr:number; simulated:true; paidAt:string }
+export type Entry = {
+ id:string; gigId:string; alias:string; stage:Stage; proof:Skill[];
+ studentName:string|null; workUrl:string|null; receipt:Receipt|null
+}
+export type Failure = {error:{code:string; message:string}}
+export class ApiError extends Error {
+ status:number
+ code:string
+ constructor(status:number,code:string,message:string){
+  super(message); this.status=status; this.code=code
+ }
+}
+export function makeApi(base="/api/v1"){
+ async function call<T>(path:string,body?:unknown):Promise<T>{
+  const r=await fetch(base+path,{method:body===undefined?"GET":"POST",credentials:"include",
+   cache:"no-store",...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})})
+  const j=await r.json()
+  if(!r.ok) throw new ApiError(r.status,j.error.code,j.error.message)
+  return j.data as T
+ }
+ const key=encodeURIComponent
+ return {
+  login:(email:string,password:string)=>call<Me>("/login",{email,password}),
+  logout:()=>call<{ok:true}>("/logout",{}),
+  me:()=>call<Me>("/me"),
+  profile:(skills:Skill[])=>call<Me>("/profile",{skills}),
+  gigs:()=>call<Gig[]>("/gigs"),
+  postGig:(input:NewGig)=>call<Gig>("/gigs",input),
+  questions:()=>call<Question[]>("/questions"),
+  assess:(answers:Record<string,number>)=>call<Proof>("/assess",{answers}),
+  proof:()=>call<Proof|null>("/proof"),
+  matches:()=>call<Match[]>("/matches"),
+  apply:(gigId:string)=>call<Entry>("/applications",{gigId}),
+  mine:()=>call<Entry[]>("/applications"),
+  applicants:(gigId:string)=>call<Entry[]>("/gigs/"+key(gigId)+"/applicants"),
+  hire:(id:string)=>call<Entry>("/applications/"+key(id)+"/hire",{}),
+  reject:(id:string)=>call<Entry>("/applications/"+key(id)+"/reject",{}),
+  submit:(id:string,workUrl:string)=>call<Entry>("/applications/"+key(id)+"/submit",{workUrl}),
+  approve:(id:string)=>call<Entry>("/applications/"+key(id)+"/approve",{})
+ }
+}
+export const api=makeApi()

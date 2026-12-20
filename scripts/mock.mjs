@@ -1,0 +1,101 @@
+// Local fixtures only. Never deploy this server or use real credentials.
+import {createServer} from "node:http"
+import {randomUUID as uid} from "node:crypto"
+const skills=["html","css","javascript"]
+const questions=[
+ {id:"q1",skill:"html",prompt:"Which element creates a hyperlink?",options:["<a>","<p>","<div>"]},
+ {id:"q2",skill:"css",prompt:"Which layout uses flex items?",options:["display:block","display:flex","display:none"]},
+ {id:"q3",skill:"javascript",prompt:"Which method creates a transformed array?",options:["push","map","pop"]}
+]
+const people=["student","peer","employer","other"].map((id,i)=>({id,name:["Riya","Dev","Campus Club","Design Club"][i],role:i<2?"student":"employer",skills:[]}))
+const gigs=[],entries=[],proofs=new Map(),sessions=new Map()
+const fail=(status,code)=>{throw {status,code}}
+const validSkills=x=>Array.isArray(x)&&x.length&&new Set(x).size===x.length&&x.every(s=>skills.includes(s))
+const first=id=>!entries.some(e=>e.owner===id&&e.stage==="paid")
+const view=u=>({...u,firstEligible:u.role==="student"&&first(u.id)})
+const show=({owner,...entry})=>entry
+function handle(req,b,set){
+ const p=req.url.split("?")[0].slice("/api/v1".length)
+ const post=req.method==="POST"
+ const route=req.method+" "+p
+ const sid=req.headers.cookie?.match(/(?:^|; *)gigmock=([^;]+)/)?.[1]
+ if(route==="POST /login"){
+  const u=people.find(x=>b.email===x.id+"@demo.test")
+  if(!u||b.password!=="demo") fail(401,"AUTH")
+  const token=uid();sessions.set(token,u);set("gigmock="+token+"; Path=/; HttpOnly; SameSite=Lax");return view(u)
+ }
+ const u=sessions.get(sid);if(!u)fail(401,"AUTH")
+ const student=u.role==="student"
+ const guard=ok=>{if(!ok)fail(403,"FORBIDDEN")}
+ const own=g=>guard(!student&&g.company===u.name)
+ const getGig=id=>gigs.find(g=>g.id===id)??fail(404,"NOT_FOUND")
+ const proof=()=>proofs.get(u.id)??null
+ const match=g=>{
+  const missing=g.skills.filter(s=>!proof()?.passed.includes(s))
+  const reason=g.status!=="open"?"Gig closed":g.firstOnly&&!first(u.id)?"First earners only":missing.length?"Pass "+missing.join(", "):"All required checks passed"
+  return {gigId:g.id,percent:Math.round(100*(1-missing.length/g.skills.length)),missing,eligible:!missing.length&&g.status==="open"&&(!g.firstOnly||first(u.id)),reason}
+ }
+ switch(route){
+ case "POST /logout":sessions.delete(sid);return {ok:true}
+ case "GET /me":return view(u)
+ case "POST /profile":guard(student);if(!validSkills(b.skills))fail(400,"INVALID");u.skills=b.skills;return view(u)
+ case "GET /gigs":return gigs.filter(g=>student||g.company===u.name)
+ case "POST /gigs":{
+  guard(!student)
+  const {title,description,skills,amountInr,firstOnly}=b
+  if(!validSkills(skills)||!Number.isSafeInteger(amountInr)||amountInr<=0||typeof firstOnly!=="boolean"||[title,description].some(t=>typeof t!=="string"||!t.trim()))fail(400,"INVALID")
+  const g={id:uid(),title,description,skills,amountInr,firstOnly,company:u.name,status:"open"};gigs.push(g);return g}
+ case "GET /questions":guard(student);return questions
+ case "GET /proof":guard(student);return proof()
+ case "POST /assess":{
+  guard(student)
+  const a=b.answers
+  if(!a||questions.some(q=>![0,1,2].includes(a[q.id])))fail(400,"INVALID")
+  const passed=questions.filter((q,i)=>a[q.id]===[0,1,1][i]).map(q=>q.skill)
+  const gaps=skills.filter(s=>!passed.includes(s))
+  proofs.set(u.id,{passed,gaps,feedback:gaps.length?"Practice "+gaps.join(", ")+" and retry.":"Try a beginner gig."});return proof()}
+ case "GET /matches":guard(student);return gigs.map(match)
+ case "GET /applications":guard(student);return entries.filter(e=>e.owner===u.id).map(show)
+ case "POST /applications":{
+  guard(student);const g=getGig(b.gigId)
+  if(entries.some(e=>e.owner===u.id&&e.gigId===g.id))fail(409,"DUPLICATE")
+  if(!match(g).eligible)fail(409,"INELIGIBLE")
+  const e={owner:u.id,id:uid(),alias:"Candidate "+(1+entries.filter(x=>x.gigId===g.id).length),gigId:g.id,stage:"applied",proof:proof().passed,studentName:null,workUrl:null,receipt:null}
+  entries.push(e);return show(e)}
+ }
+ const list=p.match(/^\/gigs\/([^/]+)\/applicants$/)
+ if(list&&req.method==="GET"){own(getGig(list[1]));return entries.filter(e=>e.gigId===list[1]).map(show)}
+ const action=p.match(/^\/applications\/([^/]+)\/(hire|reject|submit|approve)$/)
+ if(!action||!post)fail(404,"NOT_FOUND")
+ const [,id,op]=action,e=entries.find(e=>e.id===id)??fail(404,"NOT_FOUND"),g=getGig(e.gigId)
+ if(op==="submit")guard(student&&e.owner===u.id);else own(g)
+ if(op==="approve"&&e.stage==="paid")return show(e)
+ if(e.stage!==({hire:"applied",reject:"applied",submit:"hired",approve:"submitted"})[op])fail(409,"BAD_STAGE")
+ if(op==="reject")e.stage="rejected"
+ if(op==="hire"){
+  if(g.status!=="open"||g.firstOnly&&!first(e.owner))fail(409,"INELIGIBLE")
+  g.status="assigned";e.stage="hired";e.studentName=people.find(x=>x.id===e.owner).name
+  for(const x of entries)if(x.gigId===g.id&&x.stage==="applied")x.stage="rejected"
+ }
+ if(op==="submit"){
+  if(typeof b.workUrl!=="string"||!URL.canParse(b.workUrl)||new URL(b.workUrl).protocol!=="https:")fail(400,"INVALID")
+  e.stage="submitted";e.workUrl=b.workUrl
+ }
+ if(op==="approve"){
+  e.stage="paid";g.status="completed";e.receipt={id:uid(),amountInr:g.amountInr,paidAt:new Date().toISOString(),simulated:true}
+ }
+ return show(e)
+}
+createServer(async(req,res)=>{
+ const origin=req.headers.origin
+ if(["http://localhost:3000","http://127.0.0.1:3000"].includes(origin)){
+ res.setHeader("Access-Control-Allow-Origin",origin);res.setHeader("Access-Control-Allow-Credentials","true")
+ res.setHeader("Access-Control-Allow-Headers","Content-Type");res.setHeader("Access-Control-Allow-Methods","GET, POST, OPTIONS")}
+ if(req.method==="OPTIONS"){res.writeHead(204);return res.end()}
+ res.setHeader("Content-Type","application/json");res.setHeader("Cache-Control","no-store")
+ try{
+ let raw="";for await(const c of req)raw+=c
+ const data=handle(req,JSON.parse(raw||"{}"),v=>res.setHeader("Set-Cookie",v))
+ res.end(JSON.stringify({data}))
+ }catch(e){const code=e.code||"INVALID";res.statusCode=e.status||400;res.end(JSON.stringify({error:{code,message:code.replaceAll("_"," ")}}))}
+}).listen(4310,"127.0.0.1",()=>console.log("Mock ready on 127.0.0.1:4310"))
