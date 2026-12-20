@@ -1,3 +1,5 @@
+begin;
+
 create table public.proofs (
   student_id uuid primary key references public.profiles(id) on delete cascade,
   passed text[] not null,
@@ -14,3 +16,5 @@ create table public.proofs (
 alter table public.proofs enable row level security;
 revoke all on public.proofs from public, anon, authenticated;
 grant select, insert, update on public.proofs to service_role;
+
+commit;
