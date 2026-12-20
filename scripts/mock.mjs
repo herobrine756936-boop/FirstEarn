@@ -1,9 +1,12 @@
+import { extra } from "./more-checks.mjs";
 import {
-  formats,
-  suggestFormat,
-  mediaTypes,
-  maxBytes,
-} from "../src/lib/formats.ts";
+  attachClip,
+  preview,
+  blindText,
+  invalid,
+  validateFile,
+} from "./uploads.mjs";
+import { formats, suggestFormat } from "../src/lib/formats.ts";
 // Local fixtures only. Never deploy this server or use real credentials.
 import { createServer } from "node:http";
 import { randomUUID as uid } from "node:crypto";
@@ -40,6 +43,40 @@ for (const [label, prompt, options, correct] of checks) {
   answerKey.set(id, correct);
 }
 const skills = questions.map((q) => q.skill);
+for (const [skill, items] of Object.entries(extra)) {
+  items.forEach(([prompt, options, key], index) => {
+    const id = skill.replaceAll(" ", "-") + "-" + (index + 2);
+    questions.push({ skill, id, prompt, options });
+    answerKey.set(id, key);
+  });
+}
+const reviewDate = (deadline) =>
+  new Date(Date.parse(deadline) + 48 * 3600000).toISOString();
+const https = (s) =>
+  typeof s === "string" &&
+  /^https:\/\/[^/\s\\][^\s\\]*$/i.test(s) &&
+  URL.canParse(s) &&
+  !new URL(s).username &&
+  !new URL(s).password;
+function solutionFields(payload, g) {
+  const { text = "", image, clip, file } = payload ?? {};
+  const e = {};
+  if (file) e.original = validateFile(file, g.format);
+  attachClip(e, clip, g.format, ["audio", "video"].includes(g.format));
+  if (g.format === "image" && !image) invalid("Attach an image preview.");
+  if (
+    ["code", "writing", "data", "slides"].includes(g.format) &&
+    !text.trim() &&
+    !image
+  )
+    invalid("Provide an anonymous excerpt or preview.");
+  if (!text.trim() && !image && !clip)
+    invalid("Add a preview of your solution.");
+  e.solution = { text: blindText(text), image: preview(image) };
+  if (image && !e.original) e.original = { ext: "jpg", data: e.solution.image };
+  return e;
+}
+
 const people = ["student", "peer", "employer", "other"].map((id, i) => ({
   id,
   name: ["Riya", "Dev", "Campus Club", "Design Club"][i],
@@ -129,6 +166,10 @@ const gigs = examples.map(
       skills,
       company: people[2 + (Math.floor(i / 2) % 2)].name,
       firstOnly: i === 1,
+      reviewBy:
+        mode === "challenge"
+          ? reviewDate(new Date(Date.now() + (i + 2) * 86400000).toISOString())
+          : undefined,
       status: "open",
       deadline:
         mode === "challenge"
@@ -139,8 +180,9 @@ const gigs = examples.map(
   entries = [],
   proofs = new Map(),
   sessions = new Map();
-const fail = (status, code) => {
-  throw { status, code };
+const requests = new Map();
+const fail = (status, code, message) => {
+  throw { status, code, message };
 };
 const skillKey = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
 const validSkills = (x) =>
@@ -155,21 +197,41 @@ const view = (u) => ({
   firstEligible: u.role === "student" && first(u.id),
 });
 // Only expose the shared Entry fields, even if internal state grows.
-function show({
-  clipKind,
-  pitch,
-  solution,
-  id,
-  gigId,
-  alias,
-  stage,
-  proof,
-  studentName,
-  workUrl,
-  receipt,
-}) {
-  const selected = ["hired", "submitted", "paid"].includes(stage);
+function show(
+  {
+    mark,
+    feedback,
+    offer,
+    reported,
+    original,
+    delivery,
+    due,
+    version,
+    scores,
+    clipKind,
+    pitch,
+    solution,
+    id,
+    gigId,
+    alias,
+    stage,
+    proof,
+    studentName,
+    workUrl,
+    receipt,
+  },
+  employer = false,
+) {
+  const selected = ["revision", "hired", "submitted", "paid"].includes(stage);
   return {
+    ...(employer && mark ? { mark } : {}),
+    feedback,
+    offer,
+    reported,
+    due,
+    version,
+    scores,
+    attachment: delivery?.ext ?? original?.ext,
     ...(clipKind ? { clipKind } : {}),
     pitch,
     solution,
@@ -182,55 +244,6 @@ function show({
     workUrl: selected ? workUrl : null,
     receipt: stage === "paid" ? receipt : null,
   };
-}
-function blindText(value) {
-  if (
-    typeof value !== "string" ||
-    value.length > 1500 ||
-    /@|https?:|www\.|\d{10}/i.test(value)
-  )
-    fail(400, "INVALID");
-  return value.trim();
-}
-function preview(value) {
-  if (value === undefined) return;
-  if (
-    typeof value !== "string" ||
-    value.length > 1800000 ||
-    !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value)
-  )
-    fail(400, "INVALID");
-  return value;
-}
-// Keep large media out of dashboard list responses.
-function attachClip(entry, value, format, required) {
-  if (value === undefined && !required) return;
-  if (!["video", "audio"].includes(format) || typeof value !== "string")
-    fail(400, "INVALID");
-  const header = value.match(/^data:([a-z0-9/-]+);base64,/i);
-  const type = header?.[1];
-  if (!header || !mediaTypes[format].includes(type)) fail(400, "INVALID");
-  const body = value.slice(header[0].length);
-  const bytes = Buffer.from(body, "base64");
-  const starts = (s) => bytes.toString("ascii", 0, s.length) === s;
-  const valid = type.endsWith("/mp4")
-    ? bytes.toString("ascii", 4, 8) === "ftyp"
-    : type.endsWith("/webm")
-      ? bytes.readUInt32BE(0) === 0x1a45dfa3
-      : type === "audio/ogg"
-        ? starts("OggS")
-        : type === "audio/mpeg"
-          ? starts("ID3") || (bytes[0] === 255 && (bytes[1] & 224) === 224)
-          : starts("RIFF") && bytes.toString("ascii", 8, 12) === "WAVE";
-  if (
-    !valid ||
-    bytes.length < 12 ||
-    bytes.length > maxBytes ||
-    bytes.toString("base64") !== body
-  )
-    fail(400, "INVALID");
-  entry.clip = value;
-  entry.clipKind = format;
 }
 function handle(req, b, set) {
   const p = req.url.split("?")[0].slice("/api/v1".length);
@@ -307,6 +320,135 @@ function handle(req, b, set) {
       reason,
     };
   };
+  const management = p.match(/^\/gigs\/([^/]+)\/(edit|cancel|extend)$/);
+  if (post && management) {
+    const [, id, op] = management,
+      g = getGig(id);
+    own(g);
+    if (g.status !== "open")
+      fail(409, "BAD_STAGE", "Only open listings can change.");
+    if (op === "extend") {
+      if (
+        !g.deadline ||
+        !(Date.parse(b.deadline) > Math.max(Date.now(), Date.parse(g.deadline)))
+      )
+        invalid("Choose a later, future deadline.");
+      g.deadline = new Date(b.deadline).toISOString();
+      g.reviewBy = reviewDate(g.deadline);
+      return g;
+    }
+    if (entries.some((e) => e.gigId === id))
+      fail(
+        409,
+        "BAD_STAGE",
+        "This listing already has entries. Only deadline extensions are allowed.",
+      );
+    if (op === "cancel") {
+      gigs.splice(gigs.indexOf(g), 1);
+      return { ok: true };
+    }
+    const updated = handle(
+      { ...req, method: "POST", url: "/api/v1/gigs", headers: req.headers },
+      { ...b, requestId: undefined },
+      set,
+    );
+    gigs.splice(gigs.indexOf(updated), 1);
+    Object.assign(g, updated, { id });
+    return g;
+  }
+  const operation = p.match(
+    /^\/applications\/([^/]+)\/(mark|revision|deliver|offer|respond|report|download|replace)$/,
+  );
+  if (operation) {
+    const [, id, op] = operation,
+      e = entries.find((x) => x.id === id) ?? fail(404, "NOT_FOUND"),
+      g = getGig(e.gigId);
+    const mine = student && e.owner === u.id;
+    if (op === "download" && !post) {
+      if (!mine) own(g);
+      if (b === null) fail(400, "INVALID");
+      const delivery = g.mode !== "challenge";
+      if (!delivery && !mine && e.stage !== "paid") fail(403, "FORBIDDEN");
+      return (delivery ? e.delivery : e.original) ?? fail(404, "NOT_FOUND");
+    }
+    if (!post) fail(404, "NOT_FOUND");
+    if (["respond", "report", "deliver", "replace"].includes(op)) guard(mine);
+    else own(g);
+    if (op === "mark") {
+      if (!["reviewed", "shortlisted", "new"].includes(b.mark))
+        invalid("Choose a valid review state.");
+      e.mark = b.mark;
+    } else if (op === "revision") {
+      if (g.mode === "challenge" || e.stage !== "submitted")
+        fail(409, "BAD_STAGE");
+      if (!b.message?.trim() || b.message.length > 1000)
+        invalid("Describe the requested changes.");
+      e.feedback = b.message.trim();
+      e.stage = "revision";
+    } else if (op === "deliver") {
+      if (
+        g.mode === "challenge" ||
+        !["hired", "revision", "submitted"].includes(e.stage)
+      )
+        fail(409, "BAD_STAGE");
+      if (b.file) e.delivery = validateFile(b.file, g.format);
+      else if (!https(b.workUrl))
+        invalid("Provide a valid HTTPS link or file.");
+      else delete e.delivery;
+      e.workUrl = b.file ? null : b.workUrl;
+      e.stage = "submitted";
+      e.version = (e.version ?? 0) + 1;
+    } else if (op === "replace") {
+      if (
+        g.mode !== "challenge" ||
+        e.stage !== "submitted" ||
+        !match(g).eligible
+      )
+        fail(409, "BAD_STAGE");
+      const candidate = solutionFields(b.solution, g);
+      Object.assign(
+        e,
+        {
+          clip: undefined,
+          clipKind: undefined,
+          original: undefined,
+          mark: "new",
+        },
+        candidate,
+      );
+      e.version = (e.version ?? 0) + 1;
+    } else if (op === "offer") {
+      if (e.stage !== "paid" || e.offer) fail(409, "BAD_STAGE");
+      if (
+        !b.message?.trim() ||
+        b.message.length > 500 ||
+        !Number.isSafeInteger(b.amount) ||
+        b.amount < 1
+      )
+        invalid("Enter a brief and a positive whole-rupee amount.");
+      e.offer = {
+        message: b.message.trim(),
+        amount: b.amount,
+        status: "pending",
+      };
+    } else if (op === "respond") {
+      if (
+        e.offer?.status !== "pending" ||
+        !["accepted", "declined"].includes(b.status)
+      )
+        fail(409, "BAD_STAGE");
+      e.offer.status = b.status;
+    } else {
+      if (
+        !g.reviewBy ||
+        Date.parse(g.reviewBy) >= Date.now() ||
+        g.status !== "open"
+      )
+        fail(409, "BAD_STAGE");
+      e.reported = true;
+    }
+    return show(e, !student);
+  }
   switch (route) {
     case "POST /logout":
       sessions.delete(sid);
@@ -329,6 +471,18 @@ function handle(req, b, set) {
       guard(!student);
       const { title, description, skills, amountInr, firstOnly } = b;
       const { mode, deadline } = b;
+      const requestKey = b.requestId && u.id + ":" + b.requestId;
+      if (requestKey && requests.has(requestKey))
+        return requests.get(requestKey);
+      if (b.resource && !https(b.resource))
+        invalid("Use an HTTPS resource link.");
+      if (
+        b.deliveryDays != null &&
+        (!Number.isInteger(b.deliveryDays) ||
+          b.deliveryDays < 1 ||
+          b.deliveryDays > 365)
+      )
+        invalid("Delivery time must be 1–365 days.");
       if (mode !== undefined && !["challenge", "direct"].includes(mode))
         fail(400, "INVALID");
       const challenge = mode === "challenge";
@@ -357,6 +511,9 @@ function handle(req, b, set) {
       )
         fail(400, "INVALID");
       const g = {
+        resource: b.resource || undefined,
+        deliveryDays: challenge ? undefined : b.deliveryDays,
+        reviewBy: challenge ? reviewDate(deadline) : undefined,
         format: b.format ?? suggestFormat(skills, title),
         mode,
         deadline: challenge ? new Date(deadline).toISOString() : undefined,
@@ -370,48 +527,43 @@ function handle(req, b, set) {
         status: "open",
       };
       gigs.unshift(g);
+      if (requestKey) requests.set(requestKey, g);
       return g;
     }
     case "GET /questions":
       guard(student);
-      return new URL(req.url, "http://localhost").searchParams.has("all")
-        ? questions
-        : questions.slice(0, 3);
+      return questions;
     case "GET /proof":
       guard(student);
       return proof();
     case "POST /assess": {
       guard(student);
       const a = b.answers;
-      const batch =
-        b.skill === undefined
-          ? questions.slice(0, 3)
-          : questions.filter((q) => q.skill === b.skill);
+      const batch = questions.filter((q) => q.skill === b.skill);
       if (
-        !batch.length ||
+        batch.length !== 5 ||
         !a ||
-        typeof a !== "object" ||
         Array.isArray(a) ||
-        Object.keys(a).length !== batch.length ||
+        Object.keys(a).length !== 5 ||
         batch.some((q) => ![0, 1, 2].includes(a[q.id]))
       )
-        fail(400, "INVALID");
-      const prior = proof();
-      const passedSet = new Set(prior?.passed);
-      const gapSet = new Set(prior?.gaps);
-      for (const q of batch) {
-        const ok = a[q.id] === answerKey.get(q.id);
-        (ok ? passedSet : gapSet).add(q.skill);
-        (ok ? gapSet : passedSet).delete(q.skill);
-      }
-      const passed = skills.filter((s) => passedSet.has(s));
-      const gaps = skills.filter((s) => gapSet.has(s));
+        invalid("Answer all five questions for one skill.");
+      const missed = batch.filter((q) => answerKey.get(q.id) !== a[q.id]);
+      const scores = { ...proof()?.scores, [b.skill]: 5 - missed.length };
+      const passed = skills.filter((s) => scores[s] >= 3);
+      const gaps = skills.filter((s) => scores[s] < 3);
+      const mistakes = {
+        ...proof()?.mistakes,
+        [b.skill]: missed.map((q) => q.id),
+      };
       proofs.set(u.id, {
         passed,
         gaps,
-        feedback: gaps.length
-          ? "Practice " + gaps.join(", ") + " and retry."
-          : "All attempted checks passed.",
+        scores,
+        mistakes,
+        feedback: missed.length
+          ? "Review " + missed.map((q) => q.prompt).join(" ")
+          : "All five correct.",
       });
       return proof();
     }
@@ -420,7 +572,7 @@ function handle(req, b, set) {
       return gigs.map(match);
     case "GET /applications":
       guard(student);
-      return entries.filter((e) => e.owner === u.id).map(show);
+      return entries.filter((e) => e.owner === u.id).map((e) => show(e, false));
     case "POST /applications": {
       guard(student);
       const g = getGig(b.gigId);
@@ -435,23 +587,21 @@ function handle(req, b, set) {
         gigId: g.id,
         stage: "applied",
         proof: proof()?.passed ?? [],
+        scores: Object.fromEntries(
+          (proof()?.passed ?? []).map((s) => [s, proof().scores[s]]),
+        ),
         studentName: null,
         workUrl: null,
         receipt: null,
       };
       if (g.mode === "challenge") {
-        const { text, image, clip } = b.solution ?? {};
-        attachClip(e, clip, g.format, ["audio", "video"].includes(g.format));
-        if (g.format === "image" && !image) fail(400, "INVALID");
-        if (["writing", "code", "data"].includes(g.format) && !text?.trim())
-          fail(400, "INVALID");
-        if (!text?.trim?.() && !image && !clip) fail(400, "INVALID");
-        e.solution = { text: blindText(text ?? ""), image: preview(image) };
+        Object.assign(e, solutionFields(b.solution, g));
         e.stage = "submitted";
       } else if (g.mode === "direct" || b.pitch) {
         const { approach, days, sample, clip, excerpt } = b.pitch ?? {};
         attachClip(e, clip, g.format, false);
         if (
+          (g.deliveryDays && days > g.deliveryDays) ||
           !Number.isInteger(days) ||
           days < 1 ||
           days > 365 ||
@@ -472,7 +622,7 @@ function handle(req, b, set) {
   const list = p.match(/^\/gigs\/([^/]+)\/applicants$/);
   if (list && req.method === "GET") {
     own(getGig(list[1]));
-    return entries.filter((e) => e.gigId === list[1]).map(show);
+    return entries.filter((e) => e.gigId === list[1]).map((e) => show(e, true));
   }
   const action = p.match(
     /^\/applications\/([^/]+)\/(hire|reject|submit|approve|award)$/,
@@ -483,6 +633,12 @@ function handle(req, b, set) {
     g = getGig(e.gigId);
   if (op === "submit") guard(student && e.owner === u.id);
   else own(g);
+  if (
+    (op === "award" || op === "approve") &&
+    b.version !== undefined &&
+    b.version !== (e.version ?? 0)
+  )
+    fail(409, "BAD_STAGE", "Work changed. Refresh before approving.");
   if (g.mode === "challenge") {
     if (op !== "award") fail(409, "BAD_STAGE");
     if (e.stage === "paid") return show(e);
@@ -510,6 +666,9 @@ function handle(req, b, set) {
       fail(409, "INELIGIBLE");
     g.status = "assigned";
     e.stage = "hired";
+    e.due = new Date(
+      Date.now() + (e.pitch?.days ?? g.deliveryDays ?? 7) * 86400000,
+    ).toISOString();
     e.studentName = people.find((x) => x.id === e.owner).name;
     for (const x of entries)
       if (x.gigId === g.id && x.stage === "applied") x.stage = "rejected";
@@ -522,6 +681,7 @@ function handle(req, b, set) {
     )
       fail(400, "INVALID");
     e.stage = "submitted";
+    e.version = 1;
     e.workUrl = b.workUrl;
   }
   if (op === "approve") return pay(e, g);
@@ -557,7 +717,7 @@ createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const c of req) {
       raw += c;
-      if (raw.length > 27_000_000) fail(400, "INVALID");
+      if (raw.length > 32_000_000) fail(400, "INVALID");
     }
     const data = handle(req, JSON.parse(raw || "{}"), (v) =>
       res.setHeader("Set-Cookie", v),
@@ -567,7 +727,12 @@ createServer(async (req, res) => {
     const code = e.code || "INVALID";
     res.statusCode = e.status || 400;
     res.end(
-      JSON.stringify({ error: { code, message: code.replaceAll("_", " ") } }),
+      JSON.stringify({
+        error: {
+          code,
+          message: (e.code && e.message) || code.replaceAll("_", " "),
+        },
+      }),
     );
   }
 }).listen(4310, "127.0.0.1", () => console.log("Mock ready on 127.0.0.1:4310"));

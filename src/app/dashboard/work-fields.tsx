@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { readImage } from "./read-image";
+import { fileTypes } from "./files";
 import { api } from "@/lib/api";
 import { maxBytes, mediaTypes, type Format } from "@/lib/formats";
 
@@ -32,7 +34,15 @@ export function ClipPlayer({
   return <Player src={src} kind={kind} />;
 }
 
-function Player({ src, kind }: { src: string; kind: "audio" | "video" }) {
+function Player({
+  src,
+  kind,
+  onError,
+}: {
+  src: string;
+  kind: "audio" | "video";
+  onError?: () => void;
+}) {
   const [error, fail] = useState(false);
   const Media = kind;
   return (
@@ -46,7 +56,10 @@ function Player({ src, kind }: { src: string; kind: "audio" | "video" }) {
         preload="metadata"
         className="w-full max-h-96 rounded-xl bg-ink"
         src={src}
-        onError={() => fail(true)}
+        onError={() => {
+          fail(true);
+          onError?.();
+        }}
       />
     </>
   );
@@ -57,6 +70,23 @@ export async function readClip(data: FormData, kind: "video" | "audio") {
   if (!(file instanceof File) || !file.size) return;
   if (!mediaTypes[kind].includes(file.type) || file.size > maxBytes)
     throw Error("Choose a supported " + kind + " clip up to 20 MB.");
+  await new Promise<void>((resolve, reject) => {
+    const element = document.createElement(kind);
+    const src = URL.createObjectURL(file);
+    const done = (ok: boolean) => {
+      clearTimeout(timeout);
+      element.onloadeddata = null;
+      element.onerror = null;
+      URL.revokeObjectURL(src);
+      if (ok) resolve();
+      else reject(Error("Choose a playable clip and try again."));
+    };
+    const timeout = setTimeout(() => done(false), 12000);
+    element.onloadeddata = () => done(true);
+    element.onerror = () => done(false);
+    element.preload = "auto";
+    element.src = src;
+  });
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -79,6 +109,8 @@ export function WorkFields({
     },
     [src],
   );
+  const [warning, warn] = useState("");
+  const [broken, block] = useState(false);
   const media = format === "video" || format === "audio";
   const written = ["writing", "code", "data"].includes(format);
   const label =
@@ -100,7 +132,7 @@ export function WorkFields({
                 ? "Your table"
                 : "Your solution"}
         <textarea
-          required={!open || written}
+          required={!open}
           maxLength={1500}
           rows={4}
           name="text"
@@ -141,6 +173,8 @@ export function WorkFields({
               accept={mediaTypes[format].join(",")}
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                block(false);
+                e.target.setCustomValidity("");
                 set(
                   file && file.size <= maxBytes
                     ? URL.createObjectURL(file)
@@ -149,7 +183,17 @@ export function WorkFields({
               }}
             />
           </label>
-          {src && <Player key={src} src={src} kind={format} />}
+          {broken && (
+            <p role="alert">Replace or remove this clip before submitting.</p>
+          )}
+          {src && (
+            <Player
+              key={src}
+              src={src}
+              kind={format}
+              onError={() => block(true)}
+            />
+          )}
         </>
       ) : written ? (
         !open && (
@@ -164,9 +208,7 @@ export function WorkFields({
           </label>
         )
       ) : null}
-      {(format === "image" ||
-        format === "flexible" ||
-        (!open && (format === "data" || format === "code"))) && (
+      {!media && (
         <label>
           {open ? "Solution image" : "Previous work screenshot (optional)"} ·
           JPG, PNG or WebP
@@ -174,9 +216,49 @@ export function WorkFields({
             type="file"
             name="image"
             required={open && format === "image"}
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,application/pdf"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              warn("");
+              set("");
+              if (!file) return;
+              const d = new FormData();
+              d.set("image", file);
+              try {
+                set((await readImage(d)) ?? "");
+              } catch {
+                warn("Unable to preview. Choose another image or PDF.");
+              }
+            }}
           />
         </label>
+      )}
+      {warning && <p role="alert">{warning}</p>}
+      {!media && src && (
+        <div
+          aria-label="Anonymous preview"
+          className="h-56 rounded-xl bg-contain bg-no-repeat bg-center bg-card"
+          style={{ backgroundImage: "url(" + src + ")" }}
+        />
+      )}
+      {open && !media && (
+        <label>
+          Original for winner selection (optional) · {fileTypes(format)}
+          <input type="file" name="original" accept={fileTypes(format)} />
+          <small>
+            Include an anonymous excerpt or screenshot for review. Only a
+            winning original is released to the employer. Max 20 MB.
+          </small>
+        </label>
+      )}
+      {broken && (
+        <input
+          className="sr-only"
+          aria-label="Replace broken clip"
+          required
+          value=""
+          onChange={() => {}}
+        />
       )}
     </>
   );

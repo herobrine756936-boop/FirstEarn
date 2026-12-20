@@ -17,8 +17,17 @@ export type Pitch = {
   excerpt?: string;
   clip?: string;
 };
-export type Solution = { text: string; image?: string; clip?: string };
+export type Attachment = { ext: string; data: string };
+export type Solution = {
+  file?: Attachment;
+  text: string;
+  image?: string;
+  clip?: string;
+};
 export type NewGig = {
+  resource?: string;
+  requestId?: string;
+  deliveryDays?: number;
   format?: Format;
   mode?: "challenge" | "direct";
   deadline?: string;
@@ -29,6 +38,7 @@ export type NewGig = {
   firstOnly: boolean;
 };
 export type Gig = NewGig & {
+  reviewBy?: string;
   id: string;
   company: string;
   status: "open" | "assigned" | "completed";
@@ -39,7 +49,13 @@ export type Question = {
   prompt: string;
   options: string[];
 };
-export type Proof = { passed: string[]; gaps: string[]; feedback: string };
+export type Proof = {
+  scores?: Record<string, number>;
+  mistakes?: Record<string, string[]>;
+  passed: string[];
+  gaps: string[];
+  feedback: string;
+};
 export type Match = {
   gigId: string;
   percent: number;
@@ -47,7 +63,13 @@ export type Match = {
   eligible: boolean;
   reason: string;
 };
-export type Stage = "applied" | "rejected" | "hired" | "submitted" | "paid";
+export type Stage =
+  | "applied"
+  | "rejected"
+  | "hired"
+  | "revision"
+  | "submitted"
+  | "paid";
 export type Receipt = {
   id: string;
   amountInr: number;
@@ -55,6 +77,18 @@ export type Receipt = {
   paidAt: string;
 };
 export type Entry = {
+  scores?: Record<string, number>;
+  mark?: "new" | "reviewed" | "shortlisted";
+  feedback?: string;
+  version?: number;
+  attachment?: string;
+  due?: string;
+  reported?: boolean;
+  offer?: {
+    message: string;
+    amount: number;
+    status: "pending" | "accepted" | "declined";
+  };
   clipKind?: "audio" | "video";
   pitch?: Pitch;
   solution?: Solution;
@@ -102,6 +136,28 @@ export function makeApi(base = "/api/v1") {
     me: () => call<Me>("/me"),
     profile: (skills: string[]) => call<Me>("/profile", { skills }),
     gigs: () => call<Gig[]>("/gigs"),
+    edit: (id: string, gig: NewGig) =>
+      call<Gig>("/gigs/" + key(id) + "/edit", gig),
+    cancel: (id: string) =>
+      call<{ ok: true }>("/gigs/" + key(id) + "/cancel", {}),
+    extend: (id: string, deadline: string) =>
+      call<Gig>("/gigs/" + key(id) + "/extend", { deadline }),
+    download: (id: string) =>
+      call<Attachment>("/applications/" + key(id) + "/download"),
+    mark: (id: string, mark: Entry["mark"]) =>
+      call<Entry>("/applications/" + key(id) + "/mark", { mark }),
+    deliver: (id: string, workUrl: string, file?: Attachment) =>
+      call<Entry>("/applications/" + key(id) + "/deliver", { workUrl, file }),
+    revision: (id: string, message: string) =>
+      call<Entry>("/applications/" + key(id) + "/revision", { message }),
+    replace: (id: string, solution: Solution) =>
+      call<Entry>("/applications/" + key(id) + "/replace", { solution }),
+    report: (id: string) =>
+      call<Entry>("/applications/" + key(id) + "/report", {}),
+    offer: (id: string, message: string, amount: number) =>
+      call<Entry>("/applications/" + key(id) + "/offer", { message, amount }),
+    respond: (id: string, status: string) =>
+      call<Entry>("/applications/" + key(id) + "/respond", { status }),
     postGig: (input: NewGig) => call<Gig>("/gigs", input),
     questions: (all = false) =>
       call<Question[]>(all ? "/questions?all=1" : "/questions"),
@@ -113,8 +169,8 @@ export function makeApi(base = "/api/v1") {
       call<Entry>("/applications", { gigId, pitch }),
     enter: (gigId: string, solution: Solution) =>
       call<Entry>("/applications", { gigId, solution }),
-    award: (id: string) =>
-      call<Entry>("/applications/" + key(id) + "/award", {}),
+    award: (id: string, version?: number) =>
+      call<Entry>("/applications/" + key(id) + "/award", { version }),
     clip: (id: string) => call<string>("/applications/" + key(id) + "/clip"),
     mine: () => call<Entry[]>("/applications"),
     applicants: (gigId: string) =>
@@ -124,8 +180,8 @@ export function makeApi(base = "/api/v1") {
       call<Entry>("/applications/" + key(id) + "/reject", {}),
     submit: (id: string, workUrl: string) =>
       call<Entry>("/applications/" + key(id) + "/submit", { workUrl }),
-    approve: (id: string) =>
-      call<Entry>("/applications/" + key(id) + "/approve", {}),
+    approve: (id: string, version?: number) =>
+      call<Entry>("/applications/" + key(id) + "/approve", { version }),
   };
 }
 export const api = makeApi();

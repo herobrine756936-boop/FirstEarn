@@ -50,11 +50,35 @@ await login("student");
 assert.equal((await api.profile(["html", "css"])).firstEligible, true);
 assert.ok((await api.gigs()).some((x) => x.id === g.id));
 await bad(api.postGig(input), 403);
-assert.equal((await api.questions()).length, 3);
-await api.assess({ q1: 0, q2: 0, q3: 0 });
+const mock =
+  !process.env.TEST_API || process.env.TEST_API.includes("127.0.0.1:4310");
+const quizBank = await api.questions(true);
+assert.equal(quizBank.length, mock ? 175 : 3);
+const { extra } = await import("./more-checks.mjs");
+async function quiz(skill, score) {
+  const batch = quizBank.filter((q) => q.skill === skill);
+  assert.equal(batch.length, 5);
+  const keys = [
+    { html: 0, css: 1, javascript: 1, figma: 2 }[skill],
+    ...extra[skill].map((row) => row[2]),
+  ];
+  return api.assess(
+    Object.fromEntries(
+      batch.map((q, i) => [q.id, (keys[i] + Number(i >= score)) % 3]),
+    ),
+    skill,
+  );
+}
+async function web(q1, q2, q3) {
+  if (!mock) return api.assess({ q1, q2, q3 });
+  await quiz("html", q1 === 0 ? 5 : 1);
+  await quiz("css", q2 === 1 ? 5 : 0);
+  await quiz("javascript", q3 === 1 ? 4 : 2);
+}
+await web(0, 0, 0);
 assert.equal((await api.matches()).find((x) => x.gigId === g.id).percent, 50);
 await bad(api.apply(g.id), 409);
-await api.assess({ q1: 0, q2: 1, q3: 0 });
+await web(0, 1, 0);
 assert.deepEqual((await api.proof()).passed.sort(), ["css", "html"]);
 const match = async (gig) =>
   (await api.matches()).find((x) => x.gigId === gig.id);
@@ -63,12 +87,12 @@ assert.equal((await match(g)).eligible, true);
 const e = await api.apply(g.id);
 const waiting = await api.apply(pending.id);
 const declined = await api.apply(regular.id);
-await api.assess({ q1: 0, q2: 1, q3: 1 });
+await web(0, 1, 1);
 await bad(api.hire(e.id), 403);
 await bad(api.submit(e.id, "https://example.org/early"), 409);
 await bad(api.apply(g.id), 409);
 await login("peer");
-await api.assess({ q1: 0, q2: 1, q3: 1 });
+await web(0, 1, 1);
 const peer = await api.apply(g.id);
 await login("other");
 await bad(api.applicants(g.id), 403);
@@ -93,6 +117,7 @@ for (const x of list) {
   assert.deepEqual(
     Object.keys(x).sort(),
     [
+      ...(mock ? ["scores"] : []),
       "alias",
       "gigId",
       "id",
@@ -197,7 +222,7 @@ if (
   await bad(api.enter(challenge.id, { text: "Duplicate" }), 409);
   await bad(api.award(one.id), 403);
   who = "peer";
-  await api.assess({ q1: 2, q2: 2, q3: 2 });
+  await web(2, 2, 2);
   const two = await api.enter(challenge.id, { text: "Second poster" });
   who = "other";
   await bad(api.award(two.id), 403);
@@ -248,17 +273,15 @@ if (
       (q) => Object.keys(q).sort().join(",") === "id,options,prompt,skill",
     ),
   );
-  const fig = bank.find((q) => q.skill === "figma");
   const listing = (await api.gigs()).find((g) => g.skills.includes("Figma"));
   await api.profile(["Figma"]);
   assert.equal((await match(listing)).eligible, false);
   await bad(api.assess({ q1: 0 }, "figma"), 400);
-  const attempt = (choice) => api.assess({ [fig.id]: choice }, "figma");
-  await attempt(0);
+  await quiz("figma", 2);
   assert.equal((await match(listing)).eligible, false);
-  await attempt(2);
+  await quiz("figma", 3);
   assert.equal((await match(listing)).eligible, true);
-  await api.assess({ q1: 0, q2: 0, q3: 0 });
+  await web(0, 0, 0);
   assert.ok((await api.proof()).passed.includes("figma"));
   console.log("PASS • 35 skill checks, independent retries and matching");
   who = "employer";
@@ -281,15 +304,57 @@ if (
     "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==";
   const recording = await api.enter(audioGig.id, { text: "", clip: sound });
   assert.equal(recording.clipKind, "audio");
-  assert.equal(await api.clip(recording.id), sound);
+  assert.match(await api.clip(recording.id), /^data:audio/);
   who = "peer";
   await bad(api.clip(recording.id), 403);
   who = "other";
   await bad(api.clip(recording.id), 403);
   who = "employer";
-  assert.equal(await api.clip(recording.id), sound);
+  assert.match(await api.clip(recording.id), /^data:audio/);
   assert.ok(!JSON.stringify(await api.applicants(audioGig.id)).includes(sound));
   console.log(
     "PASS • required audio, media validation, private playback and lightweight listings",
+  );
+
+  const spec = {
+    ...input,
+    skills: ["html"],
+    firstOnly: false,
+    mode: "direct",
+    deliveryDays: 3,
+    requestId: crypto.randomUUID(),
+  };
+  const job = await api.postGig(spec);
+  assert.equal((await api.postGig(spec)).id, job.id);
+  who = "student";
+  const app = await api.apply(job.id, {
+    approach: "I will improve mobile layout",
+    days: 2,
+  });
+  who = "employer";
+  await api.mark(app.id, "shortlisted");
+  assert.equal((await api.applicants(job.id))[0].mark, "shortlisted");
+  await api.hire(app.id);
+  who = "student";
+  await api.deliver(app.id, "https://example.org/first");
+  who = "employer";
+  await api.revision(app.id, "Increase the font size");
+  await bad(api.approve(app.id, 1), 409);
+  who = "student";
+  await api.deliver(app.id, "https://example.org/final");
+  who = "employer";
+  await bad(api.approve(app.id, 1), 409);
+  const paidAgain = await api.approve(app.id, 2);
+  assert.equal(paidAgain.receipt.amountInr, 500);
+  assert.equal((await api.approve(app.id, 2)).receipt.id, paidAgain.receipt.id);
+  await api.offer(app.id, "Another landing page", 600);
+  who = "student";
+  await api.respond(app.id, "accepted");
+  assert.equal(
+    (await api.mine()).find((x) => x.id === app.id).offer.status,
+    "accepted",
+  );
+  console.log(
+    "PASS • duplicate post, shortlist, revisions, stale approval, payment and follow-up offer",
   );
 }

@@ -5,6 +5,7 @@ export const formats = {
   writing: "Written response",
   code: "Code excerpt",
   data: "Table or spreadsheet excerpt",
+  slides: "Presentation",
   flexible: "Text or image",
 };
 export type Format = keyof typeof formats;
@@ -16,6 +17,7 @@ export function suggestFormat(skills: string[], title: string): Format {
       return "audio";
     if (/canva|figma|photo|design|illustration|drawing|blender|sketch/i.test(s))
       return "image";
+    if (/powerpoint|slide deck|presentation/i.test(s)) return "slides";
     if (/excel|bookkeeping|data entry|spreadsheet/i.test(s)) return "data";
     if (
       /html|css|javascript|python|react|wordpress|coding|programming/i.test(s)
@@ -42,3 +44,26 @@ export const mediaTypes = {
   ],
 };
 export const maxBytes = 20_000_000;
+
+export const extensions: Record<Format, string[]> = {
+  image: ["jpg", "jpeg", "png", "webp", "pdf"],
+  video: ["mp4", "webm"],
+  audio: ["mp3", "ogg", "wav", "m4a", "webm"],
+  slides: ["pptx", "pdf"],
+  code: ["zip", "txt", "pdf"],
+  data: ["csv", "xlsx", "pdf"],
+  writing: ["txt", "docx", "pdf"],
+  flexible: [
+    "jpg",
+    "jpeg",
+    "png",
+    "webp",
+    "pdf",
+    "txt",
+    "zip",
+    "csv",
+    "docx",
+    "xlsx",
+    "pptx",
+  ],
+};

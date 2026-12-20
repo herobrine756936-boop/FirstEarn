@@ -1,4 +1,15 @@
 "use client";
+import {
+  Brief,
+  Manage,
+  Journey,
+  Activity,
+  Timeline,
+  submission,
+  FileFields,
+  local,
+} from "./workflow";
+import { readImage } from "./read-image";
 import { SkillPicker, chosenSkills, categories } from "./skill-picker";
 import { formats, suggestFormat, type Format } from "@/lib/formats";
 import { ClipPlayer, WorkFields, readClip } from "./work-fields";
@@ -78,28 +89,6 @@ async function snapshot(): Promise<State> {
   return { me, gigs, entries, matches, proof, questions };
 }
 
-// Re-encode previews without original filenames or camera metadata.
-async function image(data: FormData) {
-  const f = data.get("image");
-  if (!(f instanceof File) || !f.size) return;
-  if (
-    f.size > 8000000 ||
-    !["image/jpeg", "image/png", "image/webp"].includes(f.type)
-  )
-    throw Error("Choose a JPG, PNG or WebP under 8 MB.");
-  const bitmap = await createImageBitmap(f);
-  const canvas = document.createElement("canvas");
-  const ratio = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
-  canvas.width = bitmap.width * ratio;
-  canvas.height = bitmap.height * ratio;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL("image/jpeg", 0.82);
-}
-
 export default function Dashboard() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -115,6 +104,10 @@ export default function Dashboard() {
   const [challenge, toggle] = useState(true);
   const [note, say] = useState("");
   const [busy, lock] = useState(false);
+  const [editing, edit] = useState<Gig>();
+  const requestKey = useRef("");
+  const [review, filterReview] = useState("");
+  const [compare, pick] = useState<string[]>([]);
   const version = useRef(0);
   useEffect(() => {
     let mounted = true;
@@ -133,13 +126,21 @@ export default function Dashboard() {
       }
     }
     void refresh();
+    const timer = setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 15000);
     window.addEventListener("focus", refresh);
     return () => {
+      clearInterval(timer);
       mounted = false;
       window.removeEventListener("focus", refresh);
     };
   }, []);
   function go(page: string, id = "") {
+    edit(undefined);
+    requestKey.current = "";
+    filterReview("");
+    pick([]);
     change(page);
     setQuiz("");
     select(id);
@@ -157,20 +158,27 @@ export default function Dashboard() {
     lock(true);
     say("");
     version.current++;
+    let saved = false;
     try {
       await action();
+      saved = true;
       const data = await snapshot();
       version.current++;
       set(data);
       if (page) go(page);
       say(message);
     } catch (e) {
+      if (saved) {
+        if (page) go(page);
+        say("Saved. Refresh to load updates.");
+        return;
+      }
       if (e instanceof ApiError) {
         if (e.status === 401) set(null);
         say(
           e.status === 401
             ? "Sign in with a demo account."
-            : e.code === "INVALID"
+            : e.code === "INVALID" && !e.message
               ? tab === "Post a Gig"
                 ? "Check the title, brief, reward and any deadline before publishing."
                 : "Check your fields and remove contact details from anonymous entries."
@@ -268,7 +276,9 @@ export default function Dashboard() {
   const postings = tab === tabs[student ? 1 : 2];
   const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
   const interests = new Set(me.skills.map((s) => s.toLowerCase()));
-  const ordered = [...questions].sort(
+  const ordered = [
+    ...new Map(questions.map((q) => [q.skill, q])).values(),
+  ].sort(
     (a, b) => Number(interests.has(b.skill)) - Number(interests.has(a.skill)),
   );
   const current = ordered.find((q) => q.skill === quiz) ?? ordered[0];
@@ -300,7 +310,13 @@ export default function Dashboard() {
         relevance(b) - relevance(a),
     );
   const history = entries.filter((e) =>
-    ledger ? e.receipt : !selected || selected === e.gigId,
+    ledger
+      ? e.receipt
+      : (!selected || selected === e.gigId) &&
+        (!review ||
+          (review === "compare"
+            ? compare.includes(e.id)
+            : (e.mark ?? "new") === review)),
   );
   function post(d: FormData) {
     if (challenge && !(Date.parse(input(d, "deadline")) > Date.now()))
@@ -310,7 +326,14 @@ export default function Dashboard() {
       return say("Choose at least one required skill.");
     void run(
       () =>
-        api.postGig({
+        (editing
+          ? (input: import("@/lib/gigs").NewGig) => api.edit(editing.id, input)
+          : api.postGig)({
+          resource: input(d, "resource") || undefined,
+          deliveryDays: challenge ? undefined : Number(d.get("deliveryDays")),
+          requestId: editing
+            ? undefined
+            : (requestKey.current ||= crypto.randomUUID()),
           mode: challenge ? "challenge" : "direct",
           skills: tags,
           format: (input(d, "format") || undefined) as Format | undefined,
@@ -429,8 +452,19 @@ export default function Dashboard() {
             {busy ? "Working…" : note}
           </div>
         )}
+        {overview && (
+          <Activity
+            entries={entries}
+            gigs={gigs}
+            student={student}
+            jump={(id) => go(tabs[3], id)}
+          />
+        )}
         {overview && student && me.profileReady && (
-          <EarningsCard total={total} />
+          <>
+            <EarningsCard total={total} />
+            <Journey entries={entries} me={me} proof={proof ?? null} />
+          </>
         )}
         {overview && !student && (
           <section className="ink-dots rounded-[2rem] bg-ink text-paper p-8 space-y-6">
@@ -597,36 +631,50 @@ export default function Dashboard() {
                   className="space-y-5"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const value = new FormData(e.currentTarget).get(current.id);
+                    const value = new FormData(e.currentTarget);
                     if (value !== null)
                       void run(
                         () =>
                           api.assess(
-                            { [current.id]: Number(value) },
+                            Object.fromEntries(
+                              questions
+                                .filter((q) => q.skill === current.skill)
+                                .map((q) => [q.id, Number(value.get(q.id))]),
+                            ),
                             current.skill,
                           ),
                         "Result saved for " + label(current.skill) + ".",
                       );
                   }}
                 >
-                  <fieldset>
-                    <legend className="font-semibold">{current.prompt}</legend>
-                    {current.options.map((o, i) => (
-                      <label key={o} className="choice">
-                        <input
-                          required
-                          type="radio"
-                          name={current.id}
-                          value={i}
-                        />{" "}
-                        {o}
-                      </label>
+                  <p>
+                    Pass with 3 of 5 · Last score{" "}
+                    {proof?.scores?.[current.skill] ?? "—"}
+                  </p>
+                  {questions
+                    .filter((q) => q.skill === current.skill)
+                    .map((current) => (
+                      <fieldset key={current.id}>
+                        <legend className="font-semibold">
+                          {current.prompt}
+                        </legend>
+                        {current.options.map((o, i) => (
+                          <label key={o} className="choice">
+                            <input
+                              required
+                              type="radio"
+                              name={current.id}
+                              value={i}
+                            />{" "}
+                            {o}
+                          </label>
+                        ))}
+                      </fieldset>
                     ))}
-                  </fieldset>
                   <p aria-live="polite">
                     {label(current.skill)} · {status(current.skill)}
                   </p>
-                  <button className={button}>Check answer</button>{" "}
+                  <button className={button}>Check answers</button>{" "}
                   <button
                     type="button"
                     className="btn btn-marigold"
@@ -673,6 +721,7 @@ export default function Dashboard() {
               Task title
               <input
                 name="title"
+                defaultValue={editing?.title}
                 required
                 maxLength={100}
                 placeholder="Design a campus festival poster"
@@ -682,6 +731,7 @@ export default function Dashboard() {
               Brief & deliverables
               <textarea
                 name="description"
+                defaultValue={editing?.description}
                 rows={4}
                 required
                 maxLength={2000}
@@ -695,23 +745,52 @@ export default function Dashboard() {
                 required
                 min={1}
                 name="amount"
-                defaultValue="500"
+                defaultValue={editing?.amountInr ?? 500}
               />
             </label>
             {challenge && (
               <label>
                 Entry deadline · choose a future date and time (local)
-                <input required type="datetime-local" name="deadline" />
+                <input
+                  required
+                  type="datetime-local"
+                  name="deadline"
+                  defaultValue={local(editing?.deadline)}
+                />
+              </label>
+            )}
+            <label>
+              Reference materials (optional)
+              <input
+                type="url"
+                name="resource"
+                pattern="https://.+"
+                placeholder="https://"
+                defaultValue={editing?.resource}
+              />
+            </label>
+            {!challenge && (
+              <label>
+                Maximum delivery days
+                <input
+                  type="number"
+                  name="deliveryDays"
+                  min={1}
+                  max={365}
+                  defaultValue={editing?.deliveryDays ?? 7}
+                  required
+                />
               </label>
             )}
             <SkillPicker
+              initial={editing?.skills}
               legend={challenge ? "Skill tags (optional)" : "Required skills"}
             />
             <label>
               {challenge
                 ? "Solution format"
                 : "Previous work format (optional for applicants)"}
-              <select name="format">
+              <select name="format" defaultValue={editing?.format}>
                 <option value="">Automatic · based on skills and title</option>
                 {Object.entries(formats).map(([value, label]) => (
                   <option key={value} value={value}>
@@ -722,10 +801,21 @@ export default function Dashboard() {
             </label>
             {!challenge && (
               <label className="choice">
-                <input type="checkbox" name="first" /> First earners only
+                <input
+                  type="checkbox"
+                  name="first"
+                  defaultChecked={editing?.firstOnly}
+                />{" "}
+                First earners only
               </label>
             )}
-            <button className={button}>Publish gig →</button>
+            <p>
+              Publishing commits the displayed reward in the simulation. No
+              money is transferred.
+            </p>
+            <button className={button}>
+              {editing ? "Save changes" : "Publish gig →"}
+            </button>
           </form>
         )}
         {(overview || postings) && (
@@ -828,6 +918,19 @@ export default function Dashboard() {
                           early
                         </p>
                       )}
+                      <Brief g={g} />
+                      {!student && (
+                        <Manage
+                          g={g}
+                          count={mine.length}
+                          run={run}
+                          edit={() => {
+                            go("Post a Gig");
+                            edit(g);
+                            toggle(open);
+                          }}
+                        />
+                      )}
                       {m && <p className="text-sm">{m.reason}</p>}
                     </div>
                     <div className="perforation flex flex-wrap gap-3 justify-between p-6 items-center">
@@ -879,30 +982,28 @@ export default function Dashboard() {
                             const data = new FormData(e.currentTarget);
                             void run(
                               async () => {
+                                if (open)
+                                  return api.enter(
+                                    g.id,
+                                    await submission(data, g),
+                                  );
                                 const clip =
                                     format === "video" || format === "audio"
                                       ? await readClip(data, format)
                                       : undefined,
-                                  sample = await image(data),
+                                  sample = await readImage(data),
                                   text = input(data, "text");
-                                if (open && !sample && !text && !clip)
-                                  throw Error(
-                                    "Add your solution before submitting.",
-                                  );
-                                return open
-                                  ? api.enter(g.id, {
-                                      text,
-                                      image: sample,
-                                      clip,
-                                    })
-                                  : api.apply(g.id, {
-                                      approach: text,
-                                      clip,
-                                      excerpt:
-                                        input(data, "excerpt") || undefined,
-                                      days: Number(data.get("days")),
-                                      sample,
-                                    });
+                                if (
+                                  !confirm("Send this anonymous application?")
+                                )
+                                  throw Error("Application not sent.");
+                                return api.apply(g.id, {
+                                  approach: text,
+                                  clip,
+                                  excerpt: input(data, "excerpt") || undefined,
+                                  days: Number(data.get("days")),
+                                  sample,
+                                });
                               },
                               "Entry sent for anonymous review.",
                               "Applications",
@@ -941,6 +1042,32 @@ export default function Dashboard() {
                 Show all entries
               </button>
             )}
+            {!student && !ledger && (
+              <div className="flex flex-wrap gap-3">
+                <select
+                  aria-label="Review gig"
+                  value={selected}
+                  onChange={(ev) => go("Review", ev.target.value)}
+                >
+                  <option value="">All gigs</option>
+                  {gigs.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.title}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Review status"
+                  value={review}
+                  onChange={(ev) => filterReview(ev.target.value)}
+                >
+                  <option value="">All entries</option>
+                  {["new", "reviewed", "shortlisted", "compare"].map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             {!history.length && (
               <p className={panel}>
                 Nothing here yet. Check back after{" "}
@@ -961,7 +1088,7 @@ export default function Dashboard() {
                     )
                   )
                     void run(
-                      () => api.award(e.id),
+                      () => api.award(e.id, e.version ?? 0),
                       "Winner selected. Simulated receipt issued.",
                     );
                 };
@@ -971,6 +1098,43 @@ export default function Dashboard() {
                       {mode(g)} · {money(g.amountInr)}
                     </p>
                     <h2 className={title}>{g.title}</h2>
+                    {!student && !ledger && (
+                      <label className="choice">
+                        <input
+                          type="checkbox"
+                          checked={compare.includes(e.id)}
+                          onChange={(ev) =>
+                            pick(
+                              ev.target.checked
+                                ? [...compare, e.id]
+                                : compare.filter((id) => id !== e.id),
+                            )
+                          }
+                        />
+                        Compare
+                      </label>
+                    )}
+                    {!student && !ledger && (
+                      <div className="flex gap-2 flex-wrap">
+                        {(["new", "reviewed", "shortlisted"] as const).map(
+                          (x) => (
+                            <button
+                              key={x}
+                              className={
+                                (e.mark ?? "new") === x
+                                  ? "btn btn-marigold btn-sm"
+                                  : "btn btn-paper btn-sm"
+                              }
+                              onClick={() =>
+                                run(() => api.mark(e.id, x), "Review updated.")
+                              }
+                            >
+                              {x}
+                            </button>
+                          ),
+                        )}
+                      </div>
+                    )}
                     <div className="flex justify-between gap-2">
                       <b>{student ? g.company : (e.studentName ?? e.alias)}</b>
                       <span className={pill}>
@@ -1008,7 +1172,8 @@ export default function Dashboard() {
                         </figcaption>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          className="w-full rounded-xl border"
+                          className="w-full rounded-xl border cursor-zoom-in"
+                          onClick={(ev) => ev.currentTarget.requestFullscreen()}
                           src={pic}
                           alt={open ? "Submitted solution" : "Previous work"}
                         />
@@ -1024,34 +1189,14 @@ export default function Dashboard() {
                         Review submitted work ↗
                       </a>
                     )}
-                    {student && e.stage === "hired" && (
-                      <form
-                        onSubmit={(ev) => {
-                          ev.preventDefault();
-                          const url = input(
-                            new FormData(ev.currentTarget),
-                            "url",
-                          );
-                          void run(
-                            () => api.submit(e.id, url),
-                            "Work submitted.",
-                          );
-                        }}
-                      >
-                        <label>
-                          HTTPS work link
-                          <input
-                            type="url"
-                            name="url"
-                            pattern="https://.+"
-                            required
-                          />
-                        </label>
-                        <button className={button + " mt-3"}>
-                          Submit work
-                        </button>
-                      </form>
-                    )}
+                    <Timeline e={e} g={g} />
+                    <FileFields
+                      e={e}
+                      g={g}
+                      student={student}
+                      run={run}
+                      now={now}
+                    />
                     {!student && e.stage === "applied" && (
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -1088,7 +1233,7 @@ export default function Dashboard() {
                             ? award
                             : () =>
                                 run(
-                                  () => api.approve(e.id),
+                                  () => api.approve(e.id, e.version ?? 0),
                                   "Approved. Simulated receipt issued.",
                                 )
                         }
@@ -1189,7 +1334,7 @@ function EarningsCard({ total }: { total: number }) {
           </span>
         </div>
 
-        <p className="display mt-8 text-[clamp(3rem,12vw,10rem)] font-extrabold text-marigold">
+        <p className="display mt-8 text-[clamp(3rem,8vw,6rem)] font-extrabold text-marigold">
           {money(total)}
         </p>
 
