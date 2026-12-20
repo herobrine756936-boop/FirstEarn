@@ -1,5 +1,7 @@
 "use client";
 import { SkillPicker, chosenSkills, categories } from "./skill-picker";
+import { formats, suggestFormat, type Format } from "@/lib/formats";
+import { ClipPlayer, WorkFields, readClip } from "./work-fields";
 import Link from "next/link";
 import { useState, useEffect, useRef, type CSSProperties } from "react";
 import {
@@ -311,6 +313,7 @@ export default function Dashboard() {
         api.postGig({
           mode: challenge ? "challenge" : "direct",
           skills: tags,
+          format: (input(d, "format") || undefined) as Format | undefined,
           title: input(d, "title"),
           description: input(d, "description"),
           amountInr: Number(d.get("amount")),
@@ -704,6 +707,19 @@ export default function Dashboard() {
             <SkillPicker
               legend={challenge ? "Skill tags (optional)" : "Required skills"}
             />
+            <label>
+              {challenge
+                ? "Solution format"
+                : "Previous work format (optional for applicants)"}
+              <select name="format">
+                <option value="">Automatic · based on skills and title</option>
+                {Object.entries(formats).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
             {!challenge && (
               <label className="choice">
                 <input type="checkbox" name="first" /> First earners only
@@ -751,6 +767,7 @@ export default function Dashboard() {
             <div className="grid xl:grid-cols-2 gap-6">
               {visible.map((g, i) => {
                 const open = g.mode === "challenge",
+                  format = g.format ?? suggestFormat(g.skills, g.title),
                   m = match(g),
                   mine = entries.filter((e) => e.gigId === g.id);
                 return (
@@ -786,6 +803,9 @@ export default function Dashboard() {
                       <h3 className={title}>{g.title}</h3>
                       <p className="whitespace-pre-wrap">{g.description}</p>
                       <div className="flex gap-2 flex-wrap">
+                        <span className={tag + " bg-lilac"}>
+                          {formats[format]}
+                        </span>
                         {g.skills.map((s) => (
                           <span
                             key={s}
@@ -859,16 +879,27 @@ export default function Dashboard() {
                             const data = new FormData(e.currentTarget);
                             void run(
                               async () => {
-                                const sample = await image(data),
+                                const clip =
+                                    format === "video" || format === "audio"
+                                      ? await readClip(data, format)
+                                      : undefined,
+                                  sample = await image(data),
                                   text = input(data, "text");
-                                if (open && !sample && !text)
+                                if (open && !sample && !text && !clip)
                                   throw Error(
-                                    "Provide a solution or an image.",
+                                    "Add your solution before submitting.",
                                   );
                                 return open
-                                  ? api.enter(g.id, { text, image: sample })
+                                  ? api.enter(g.id, {
+                                      text,
+                                      image: sample,
+                                      clip,
+                                    })
                                   : api.apply(g.id, {
                                       approach: text,
+                                      clip,
+                                      excerpt:
+                                        input(data, "excerpt") || undefined,
                                       days: Number(data.get("days")),
                                       sample,
                                     });
@@ -881,41 +912,11 @@ export default function Dashboard() {
                           <p className="eyebrow">Anonymous review</p>
                           <p>
                             Leave names, signatures, links and contact details
-                            out of your text and images.{" "}
+                            out of your work, including credits and file
+                            metadata.{" "}
                             {open ? "Only one entry earns the reward." : ""}
                           </p>
-                          <label>
-                            {open ? "Your solution" : "Your approach"}
-                            <textarea
-                              required={!open}
-                              maxLength={1500}
-                              rows={4}
-                              name="text"
-                            />
-                          </label>
-                          {!open && (
-                            <label>
-                              Delivery time in days
-                              <input
-                                name="days"
-                                type="number"
-                                min={1}
-                                max={365}
-                                required
-                              />
-                            </label>
-                          )}
-                          <label>
-                            {open
-                              ? "Solution image"
-                              : "Previous work sample (optional)"}{" "}
-                            · JPG, PNG or WebP
-                            <input
-                              type="file"
-                              name="image"
-                              accept="image/png,image/jpeg,image/webp"
-                            />
-                          </label>
+                          <WorkFields open={open} format={format} />
                           <button className={button}>
                             {open ? "Submit solution" : "Send application"}
                           </button>
@@ -989,6 +990,17 @@ export default function Dashboard() {
                     <p className="whitespace-pre-wrap">
                       {e.solution?.text || e.pitch?.approach}
                     </p>
+                    {e.clipKind && (
+                      <ClipPlayer key={e.id} id={e.id} kind={e.clipKind} />
+                    )}
+                    {e.pitch?.excerpt && (
+                      <div className="bg-paper rounded-xl p-4">
+                        <p className="eyebrow">Previous work</p>
+                        <pre className="whitespace-pre-wrap text-sm mt-3">
+                          {e.pitch.excerpt}
+                        </pre>
+                      </div>
+                    )}
                     {pic && (
                       <figure>
                         <figcaption className="eyebrow mb-2">

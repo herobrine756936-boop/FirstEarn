@@ -1,3 +1,9 @@
+import {
+  formats,
+  suggestFormat,
+  mediaTypes,
+  maxBytes,
+} from "../src/lib/formats.ts";
 // Local fixtures only. Never deploy this server or use real credentials.
 import { createServer } from "node:http";
 import { randomUUID as uid } from "node:crypto";
@@ -116,6 +122,7 @@ const gigs = examples.map(
     ([mode, title, description, amountInr, skills], i) => ({
       id: uid(),
       mode,
+      format: suggestFormat(skills, title),
       title,
       description,
       amountInr,
@@ -149,6 +156,7 @@ const view = (u) => ({
 });
 // Only expose the shared Entry fields, even if internal state grows.
 function show({
+  clipKind,
   pitch,
   solution,
   id,
@@ -162,6 +170,7 @@ function show({
 }) {
   const selected = ["hired", "submitted", "paid"].includes(stage);
   return {
+    ...(clipKind ? { clipKind } : {}),
     pitch,
     solution,
     id,
@@ -193,6 +202,36 @@ function preview(value) {
     fail(400, "INVALID");
   return value;
 }
+// Keep large media out of dashboard list responses.
+function attachClip(entry, value, format, required) {
+  if (value === undefined && !required) return;
+  if (!["video", "audio"].includes(format) || typeof value !== "string")
+    fail(400, "INVALID");
+  const header = value.match(/^data:([a-z0-9/-]+);base64,/i);
+  const type = header?.[1];
+  if (!header || !mediaTypes[format].includes(type)) fail(400, "INVALID");
+  const body = value.slice(header[0].length);
+  const bytes = Buffer.from(body, "base64");
+  const starts = (s) => bytes.toString("ascii", 0, s.length) === s;
+  const valid = type.endsWith("/mp4")
+    ? bytes.toString("ascii", 4, 8) === "ftyp"
+    : type.endsWith("/webm")
+      ? bytes.readUInt32BE(0) === 0x1a45dfa3
+      : type === "audio/ogg"
+        ? starts("OggS")
+        : type === "audio/mpeg"
+          ? starts("ID3") || (bytes[0] === 255 && (bytes[1] & 224) === 224)
+          : starts("RIFF") && bytes.toString("ascii", 8, 12) === "WAVE";
+  if (
+    !valid ||
+    bytes.length < 12 ||
+    bytes.length > maxBytes ||
+    bytes.toString("base64") !== body
+  )
+    fail(400, "INVALID");
+  entry.clip = value;
+  entry.clipKind = format;
+}
 function handle(req, b, set) {
   const p = req.url.split("?")[0].slice("/api/v1".length);
   const post = req.method === "POST";
@@ -215,6 +254,13 @@ function handle(req, b, set) {
   const own = (g) => guard(!student && g.company === u.name);
   const getGig = (id) =>
     gigs.find((g) => g.id === id) ?? fail(404, "NOT_FOUND");
+  const media = p.match(/^\/applications\/([^/]+)\/clip$/);
+  if (media && req.method === "GET") {
+    const e = entries.find((x) => x.id === media[1]) ?? fail(404, "NOT_FOUND");
+    if (student) guard(u.id === e.owner);
+    else own(getGig(e.gigId));
+    return e.clip ?? fail(404, "NOT_FOUND");
+  }
   const proof = () => proofs.get(u.id) ?? null;
   const match = (g) => {
     const missing = g.skills.filter((s) =>
@@ -305,7 +351,13 @@ function handle(req, b, set) {
         [title, description].some((t) => typeof t !== "string" || !t.trim())
       )
         fail(400, "INVALID");
+      if (
+        b.format !== undefined &&
+        (typeof b.format !== "string" || !Object.hasOwn(formats, b.format))
+      )
+        fail(400, "INVALID");
       const g = {
+        format: b.format ?? suggestFormat(skills, title),
         mode,
         deadline: challenge ? new Date(deadline).toISOString() : undefined,
         id: uid(),
@@ -388,12 +440,17 @@ function handle(req, b, set) {
         receipt: null,
       };
       if (g.mode === "challenge") {
-        const { text, image } = b.solution ?? {};
-        if (!text?.trim?.() && !image) fail(400, "INVALID");
+        const { text, image, clip } = b.solution ?? {};
+        attachClip(e, clip, g.format, ["audio", "video"].includes(g.format));
+        if (g.format === "image" && !image) fail(400, "INVALID");
+        if (["writing", "code", "data"].includes(g.format) && !text?.trim())
+          fail(400, "INVALID");
+        if (!text?.trim?.() && !image && !clip) fail(400, "INVALID");
         e.solution = { text: blindText(text ?? ""), image: preview(image) };
         e.stage = "submitted";
       } else if (g.mode === "direct" || b.pitch) {
-        const { approach, days, sample } = b.pitch ?? {};
+        const { approach, days, sample, clip, excerpt } = b.pitch ?? {};
+        attachClip(e, clip, g.format, false);
         if (
           !Number.isInteger(days) ||
           days < 1 ||
@@ -405,6 +462,7 @@ function handle(req, b, set) {
           approach: blindText(approach),
           days,
           sample: preview(sample),
+          excerpt: excerpt === undefined ? undefined : blindText(excerpt),
         };
       }
       entries.push(e);
@@ -496,7 +554,11 @@ createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     let raw = "";
-    for await (const c of req) raw += c;
+    req.setEncoding("utf8");
+    for await (const c of req) {
+      raw += c;
+      if (raw.length > 27_000_000) fail(400, "INVALID");
+    }
     const data = handle(req, JSON.parse(raw || "{}"), (v) =>
       res.setHeader("Set-Cookie", v),
     );

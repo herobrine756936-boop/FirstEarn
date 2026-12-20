@@ -1,0 +1,44 @@
+export const formats = {
+  video: "Video clip",
+  audio: "Audio clip",
+  image: "Image",
+  writing: "Written response",
+  code: "Code excerpt",
+  data: "Table or spreadsheet excerpt",
+  flexible: "Text or image",
+};
+export type Format = keyof typeof formats;
+export function suggestFormat(skills: string[], title: string): Format {
+  const detect = (s: string): Format | undefined => {
+    if (/video|reel|premiere|animation|film editing|motion graphics/i.test(s))
+      return "video";
+    if (/audio|voice.?over|music|podcast|sound editing/i.test(s))
+      return "audio";
+    if (/canva|figma|photo|design|illustration|drawing|blender|sketch/i.test(s))
+      return "image";
+    if (/excel|bookkeeping|data entry|spreadsheet/i.test(s)) return "data";
+    if (
+      /html|css|javascript|python|react|wordpress|coding|programming/i.test(s)
+    )
+      return "code";
+    if (
+      /writing|proofreading|translation|marketing|social media|seo|research/i.test(
+        s,
+      )
+    )
+      return "writing";
+  };
+  return detect(skills.join(" ")) ?? detect(title) ?? "flexible";
+}
+export const mediaTypes = {
+  video: ["video/mp4", "video/webm"],
+  audio: [
+    "audio/mpeg",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/webm",
+  ],
+};
+export const maxBytes = 20_000_000;

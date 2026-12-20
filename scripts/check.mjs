@@ -261,4 +261,35 @@ if (
   await api.assess({ q1: 0, q2: 0, q3: 0 });
   assert.ok((await api.proof()).passed.includes("figma"));
   console.log("PASS • 35 skill checks, independent retries and matching");
+  who = "employer";
+  const audioGig = await api.postGig({
+    ...input,
+    mode: "challenge",
+    title: "Record a voiceover",
+    skills: ["Voiceover"],
+    firstOnly: false,
+    deadline: new Date(Date.now() + 3600000).toISOString(),
+  });
+  assert.equal(audioGig.format, "audio");
+  who = "student";
+  await bad(api.enter(audioGig.id, { text: "No clip" }), 400);
+  await bad(
+    api.enter(audioGig.id, { text: "", clip: "data:video/mp4;base64,AAAA" }),
+    400,
+  );
+  const sound =
+    "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==";
+  const recording = await api.enter(audioGig.id, { text: "", clip: sound });
+  assert.equal(recording.clipKind, "audio");
+  assert.equal(await api.clip(recording.id), sound);
+  who = "peer";
+  await bad(api.clip(recording.id), 403);
+  who = "other";
+  await bad(api.clip(recording.id), 403);
+  who = "employer";
+  assert.equal(await api.clip(recording.id), sound);
+  assert.ok(!JSON.stringify(await api.applicants(audioGig.id)).includes(sound));
+  console.log(
+    "PASS • required audio, media validation, private playback and lightweight listings",
+  );
 }

@@ -1,3 +1,4 @@
+import type { Format } from "./formats";
 // FirstEarn v1. Browser-safe. B1 maintains this file after team approval.
 export type Role = "student" | "employer";
 export type Skill = "html" | "css" | "javascript";
@@ -9,9 +10,16 @@ export type Me = {
   profileReady?: boolean;
   firstEligible: boolean;
 };
-export type Pitch = { approach: string; days: number; sample?: string };
-export type Solution = { text: string; image?: string };
+export type Pitch = {
+  approach: string;
+  days: number;
+  sample?: string;
+  excerpt?: string;
+  clip?: string;
+};
+export type Solution = { text: string; image?: string; clip?: string };
 export type NewGig = {
+  format?: Format;
   mode?: "challenge" | "direct";
   deadline?: string;
   title: string;
@@ -47,6 +55,7 @@ export type Receipt = {
   paidAt: string;
 };
 export type Entry = {
+  clipKind?: "audio" | "video";
   pitch?: Pitch;
   solution?: Solution;
   id: string;
@@ -106,6 +115,7 @@ export function makeApi(base = "/api/v1") {
       call<Entry>("/applications", { gigId, solution }),
     award: (id: string) =>
       call<Entry>("/applications/" + key(id) + "/award", {}),
+    clip: (id: string) => call<string>("/applications/" + key(id) + "/clip"),
     mine: () => call<Entry[]>("/applications"),
     applicants: (gigId: string) =>
       call<Entry[]>("/gigs/" + key(gigId) + "/applicants"),
