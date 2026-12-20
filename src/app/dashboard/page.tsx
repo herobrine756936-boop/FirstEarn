@@ -1,5 +1,5 @@
 "use client";
-import { SkillPicker, chosenSkills } from "./skill-picker";
+import { SkillPicker, chosenSkills, categories } from "./skill-picker";
 import Link from "next/link";
 import { useState, useEffect, useRef, type CSSProperties } from "react";
 import {
@@ -21,7 +21,6 @@ import {
   type Gig,
   type Entry,
   type Me,
-  type Skill,
   type Match,
   type Proof,
   type Question,
@@ -37,9 +36,9 @@ type State = {
   proof: Proof | null;
   questions: Question[];
 };
-const skills: Skill[] = ["html", "css", "javascript"];
 const modes = ["All", "Open Challenge", "Direct Gig"];
-const labels = ["HTML", "CSS", "JavaScript"];
+const labels = Object.values(categories).flat();
+const label = (s: string) => labels.find((x) => x.toLowerCase() === s) ?? s;
 const mode = (g: Gig) => modes[g.mode === "challenge" ? 1 : 2];
 const input = (data: FormData, key: string) =>
   String(data.get(key) ?? "").trim();
@@ -72,7 +71,7 @@ async function snapshot(): Promise<State> {
     api.mine(),
     api.matches(),
     api.proof(),
-    api.questions(),
+    api.questions(true),
   ]);
   return { me, gigs, entries, matches, proof, questions };
 }
@@ -106,6 +105,7 @@ export default function Dashboard() {
     return () => clearInterval(timer);
   }, []);
   const [state, set] = useState<State | null>();
+  const [quiz, setQuiz] = useState("");
   const [tab, change] = useState("Overview");
   const [selected, select] = useState("");
   const [search, query] = useState("");
@@ -139,6 +139,7 @@ export default function Dashboard() {
   }, []);
   function go(page: string, id = "") {
     change(page);
+    setQuiz("");
     select(id);
     say("");
     query("");
@@ -265,6 +266,16 @@ export default function Dashboard() {
   const postings = tab === tabs[student ? 1 : 2];
   const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
   const interests = new Set(me.skills.map((s) => s.toLowerCase()));
+  const ordered = [...questions].sort(
+    (a, b) => Number(interests.has(b.skill)) - Number(interests.has(a.skill)),
+  );
+  const current = ordered.find((q) => q.skill === quiz) ?? ordered[0];
+  const status = (s: string) =>
+    proof?.passed.includes(s)
+      ? "Passed"
+      : proof?.gaps.includes(s)
+        ? "Practice"
+        : "Untested";
   const relevance = (g: Gig) =>
     g.skills.filter((s) => interests.has(s.toLowerCase())).length /
     Math.max(g.skills.length, 1);
@@ -487,8 +498,9 @@ export default function Dashboard() {
                   initial={me.skills}
                 />
                 <p className="text-sm">
-                  We’ll show matching opportunities first. HTML, CSS and
-                  JavaScript still need a quiz pass for direct gigs.
+                  We’ll show matching opportunities first. Direct gigs require a
+                  pass for skills with a check. Open challenges welcome
+                  everyone.
                 </p>
                 <button className={button}>
                   {me.profileReady ? "Save skills" : "Personalize my dashboard"}
@@ -512,43 +524,42 @@ export default function Dashboard() {
             )}
           </section>
         )}
-        {student && (tab === "My Skills" || (overview && proof)) && (
-          <section className={panel}>
+        {student && (tab === "My Skills" || (overview && proof)) && current && (
+          <section className={panel} id="quiz">
             <p className="eyebrow">
-              Skill identity · {proof?.passed.length ?? 0} of 3
+              Skill checks · {proof?.passed.length ?? 0} passed
             </p>
             <h2 className={title}>What you’ve proven</h2>
-            {skills.map((s, i) => (
-              <div
-                key={s}
-                className="flex items-center gap-4 border-b border-dashed border-ink/20 pb-4"
-              >
-                <b
-                  className={cn(
-                    "rounded-2xl border p-3",
-                    ["bg-persimmon", "bg-mint", "bg-marigold"][i],
-                  )}
-                >
-                  {["</>", "#", "JS"][i]}
-                </b>
-                <strong>{labels[i]}</strong>
-                <span
-                  className={
-                    "ml-auto " + (proof?.passed.includes(s) ? pill : tag)
-                  }
-                >
-                  {proof?.passed.includes(s)
-                    ? "Passed"
-                    : proof
-                      ? "Practice"
-                      : "Untested"}
-                </span>
-              </div>
-            ))}
-            <p>
-              {proof?.feedback ??
-                "These three web skills have checks. Other skills are self-declared."}
-            </p>
+            <div className="flex gap-2 flex-wrap">
+              {[
+                ...new Set([
+                  ...me.skills.map((s) => s.toLowerCase()),
+                  ...(proof?.passed ?? []),
+                  ...(proof?.gaps ?? []),
+                ]),
+              ].map((s) => {
+                const check = questions.find((q) => q.skill === s);
+                return check ? (
+                  <button
+                    key={s}
+                    className={proof?.passed.includes(s) ? pill : tag}
+                    onClick={() => {
+                      go("My Skills");
+                      setQuiz(s);
+                      requestAnimationFrame(() =>
+                        document.getElementById("quiz")?.scrollIntoView(),
+                      );
+                    }}
+                  >
+                    {label(s)} · {status(s)}
+                  </button>
+                ) : (
+                  <span className={tag} key={s}>
+                    {s} · Self-declared
+                  </span>
+                );
+              })}
+            </div>
             {overview ? (
               <button
                 className="btn btn-paper w-full"
@@ -557,46 +568,74 @@ export default function Dashboard() {
                 Take skill check →
               </button>
             ) : (
-              <form
-                className="space-y-6"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const d = new FormData(e.currentTarget);
-                  void run(
-                    () =>
-                      api.assess(
-                        Object.fromEntries(
-                          questions.map((q) => [q.id, Number(d.get(q.id))]),
-                        ),
-                      ),
-                    "Results updated. Check your matches.",
-                  );
-                }}
-              >
-                {questions.map((q) => (
-                  <fieldset key={q.id}>
-                    <legend className="mb-3 font-semibold">{q.prompt}</legend>
-                    {q.options.map((o, i) => (
+              <>
+                <p>
+                  Pick one skill at a time. Your other results stay saved.
+                  Custom skills without a check are self-declared.
+                </p>
+                <label>
+                  Choose a skill ({questions.length} available)
+                  <select
+                    value={current.skill}
+                    onChange={(e) => {
+                      setQuiz(e.target.value);
+                      say("");
+                    }}
+                  >
+                    {ordered.map((q) => (
+                      <option key={q.id} value={q.skill}>
+                        {label(q.skill)} · {status(q.skill)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <form
+                  key={current.id}
+                  className="space-y-5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const value = new FormData(e.currentTarget).get(current.id);
+                    if (value !== null)
+                      void run(
+                        () =>
+                          api.assess(
+                            { [current.id]: Number(value) },
+                            current.skill,
+                          ),
+                        "Result saved for " + label(current.skill) + ".",
+                      );
+                  }}
+                >
+                  <fieldset>
+                    <legend className="font-semibold">{current.prompt}</legend>
+                    {current.options.map((o, i) => (
                       <label key={o} className="choice">
-                        <input required type="radio" name={q.id} value={i} />{" "}
+                        <input
+                          required
+                          type="radio"
+                          name={current.id}
+                          value={i}
+                        />{" "}
                         {o}
                       </label>
                     ))}
                   </fieldset>
-                ))}
-                <button className={button}>Check answers</button>{" "}
-                <button
-                  type="button"
-                  onClick={() => go("Explore Gigs")}
-                  className="btn btn-marigold"
-                >
-                  View matches
-                </button>
-              </form>
+                  <p aria-live="polite">
+                    {label(current.skill)} · {status(current.skill)}
+                  </p>
+                  <button className={button}>Check answer</button>{" "}
+                  <button
+                    type="button"
+                    className="btn btn-marigold"
+                    onClick={() => go("Explore Gigs")}
+                  >
+                    View matches
+                  </button>
+                </form>
+              </>
             )}
           </section>
         )}
-
         {!student && tab === "Post a Gig" && (
           <form
             className={panel}
@@ -943,7 +982,7 @@ export default function Dashboard() {
                     </div>
                     {!open && (
                       <p>
-                        Web checks passed · {e.proof.join(", ") || "None"}{" "}
+                        Checks passed · {e.proof.join(", ") || "None"}{" "}
                         {e.pitch && " · " + e.pitch.days + " days"}
                       </p>
                     )}

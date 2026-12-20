@@ -27,11 +27,11 @@ export type Gig = NewGig & {
 };
 export type Question = {
   id: string;
-  skill: Skill;
+  skill: string;
   prompt: string;
   options: string[];
 };
-export type Proof = { passed: Skill[]; gaps: Skill[]; feedback: string };
+export type Proof = { passed: string[]; gaps: string[]; feedback: string };
 export type Match = {
   gigId: string;
   percent: number;
@@ -53,7 +53,7 @@ export type Entry = {
   gigId: string;
   alias: string;
   stage: Stage;
-  proof: Skill[];
+  proof: string[];
   studentName: string | null;
   workUrl: string | null;
   receipt: Receipt | null;
@@ -94,9 +94,10 @@ export function makeApi(base = "/api/v1") {
     profile: (skills: string[]) => call<Me>("/profile", { skills }),
     gigs: () => call<Gig[]>("/gigs"),
     postGig: (input: NewGig) => call<Gig>("/gigs", input),
-    questions: () => call<Question[]>("/questions"),
-    assess: (answers: Record<string, number>) =>
-      call<Proof>("/assess", { answers }),
+    questions: (all = false) =>
+      call<Question[]>(all ? "/questions?all=1" : "/questions"),
+    assess: (answers: Record<string, number>, skill?: string) =>
+      call<Proof>("/assess", { answers, skill }),
     proof: () => call<Proof | null>("/proof"),
     matches: () => call<Match[]>("/matches"),
     apply: (gigId: string, pitch?: Pitch) =>

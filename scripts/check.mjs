@@ -226,13 +226,39 @@ if (
     "PASS • direct pitches, open entries, blind review, one winner and repeat payout protection",
   );
   who = "employer";
-  const custom = await api.postGig({...input,mode:"direct",skills:["Drone photography"],firstOnly:false});
+  const custom = await api.postGig({
+    ...input,
+    mode: "direct",
+    skills: ["Drone photography"],
+    firstOnly: false,
+  });
   who = "student";
   await api.profile(["DRONE photography"]);
-  assert.equal((await match(custom)).eligible,true);
-  await bad(api.profile(["Canva","canva"]),400);
+  assert.equal((await match(custom)).eligible, true);
+  await bad(api.profile(["Canva", "canva"]), 400);
   await api.profile([]);
-  assert.equal((await match(custom)).eligible,false);
-  assert.equal((await api.me()).profileReady,true);
+  assert.equal((await match(custom)).eligible, false);
+  assert.equal((await api.me()).profileReady, true);
   console.log("PASS • custom skill matching, duplicates and profile edits");
+
+  const bank = await api.questions(true);
+  assert.equal(new Set(bank.map((q) => q.skill)).size, 35);
+  assert.ok(
+    bank.every(
+      (q) => Object.keys(q).sort().join(",") === "id,options,prompt,skill",
+    ),
+  );
+  const fig = bank.find((q) => q.skill === "figma");
+  const listing = (await api.gigs()).find((g) => g.skills.includes("Figma"));
+  await api.profile(["Figma"]);
+  assert.equal((await match(listing)).eligible, false);
+  await bad(api.assess({ q1: 0 }, "figma"), 400);
+  const attempt = (choice) => api.assess({ [fig.id]: choice }, "figma");
+  await attempt(0);
+  assert.equal((await match(listing)).eligible, false);
+  await attempt(2);
+  assert.equal((await match(listing)).eligible, true);
+  await api.assess({ q1: 0, q2: 0, q3: 0 });
+  assert.ok((await api.proof()).passed.includes("figma"));
+  console.log("PASS • 35 skill checks, independent retries and matching");
 }

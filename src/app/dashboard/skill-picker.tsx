@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-const categories: Record<string, string[]> = {
+export const categories: Record<string, string[]> = {
   Development: ["HTML", "CSS", "JavaScript", "Python", "React", "WordPress"],
   Design: [
     "Canva",

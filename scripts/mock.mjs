@@ -1,7 +1,7 @@
 // Local fixtures only. Never deploy this server or use real credentials.
 import { createServer } from "node:http";
 import { randomUUID as uid } from "node:crypto";
-const skills = ["html", "css", "javascript"];
+import { checks } from "./skill-checks.mjs";
 const questions = [
   {
     id: "q1",
@@ -22,6 +22,18 @@ const questions = [
     options: ["push", "map", "pop"],
   },
 ];
+const answerKey = new Map([
+  ["q1", 0],
+  ["q2", 1],
+  ["q3", 1],
+]);
+for (const [label, prompt, options, correct] of checks) {
+  const skill = label.toLowerCase();
+  const id = "check-" + skill.replaceAll(" ", "-");
+  questions.push({ skill, id, prompt, options });
+  answerKey.set(id, correct);
+}
+const skills = questions.map((q) => q.skill);
 const people = ["student", "peer", "employer", "other"].map((id, i) => ({
   id,
   name: ["Riya", "Dev", "Campus Club", "Design Club"][i],
@@ -310,25 +322,44 @@ function handle(req, b, set) {
     }
     case "GET /questions":
       guard(student);
-      return questions;
+      return new URL(req.url, "http://localhost").searchParams.has("all")
+        ? questions
+        : questions.slice(0, 3);
     case "GET /proof":
       guard(student);
       return proof();
     case "POST /assess": {
       guard(student);
       const a = b.answers;
-      if (!a || questions.some((q) => ![0, 1, 2].includes(a[q.id])))
+      const batch =
+        b.skill === undefined
+          ? questions.slice(0, 3)
+          : questions.filter((q) => q.skill === b.skill);
+      if (
+        !batch.length ||
+        !a ||
+        typeof a !== "object" ||
+        Array.isArray(a) ||
+        Object.keys(a).length !== batch.length ||
+        batch.some((q) => ![0, 1, 2].includes(a[q.id]))
+      )
         fail(400, "INVALID");
-      const passed = questions
-        .filter((q, i) => a[q.id] === [0, 1, 1][i])
-        .map((q) => q.skill);
-      const gaps = skills.filter((s) => !passed.includes(s));
+      const prior = proof();
+      const passedSet = new Set(prior?.passed);
+      const gapSet = new Set(prior?.gaps);
+      for (const q of batch) {
+        const ok = a[q.id] === answerKey.get(q.id);
+        (ok ? passedSet : gapSet).add(q.skill);
+        (ok ? gapSet : passedSet).delete(q.skill);
+      }
+      const passed = skills.filter((s) => passedSet.has(s));
+      const gaps = skills.filter((s) => gapSet.has(s));
       proofs.set(u.id, {
         passed,
         gaps,
         feedback: gaps.length
           ? "Practice " + gaps.join(", ") + " and retry."
-          : "Try a beginner gig.",
+          : "All attempted checks passed.",
       });
       return proof();
     }
