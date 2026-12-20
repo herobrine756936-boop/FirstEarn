@@ -23,6 +23,7 @@ mkdirSync(dir, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(join(dir, "firstearn.sqlite"));
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,email TEXT UNIQUE,name TEXT,role TEXT,salt TEXT,hash BLOB);
+CREATE TABLE IF NOT EXISTS student_details(account TEXT PRIMARY KEY REFERENCES accounts(id),json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS student_skills(account TEXT PRIMARY KEY REFERENCES accounts(id), skills TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,account TEXT,expires INTEGER);
 CREATE TABLE IF NOT EXISTS gigs(id TEXT PRIMARY KEY, json TEXT);
@@ -166,6 +167,17 @@ const skillsFor = (id) =>
   );
 const view = (u) => ({
   ...u,
+  ...(u.role === "student"
+    ? {
+        email: db.prepare("SELECT email FROM accounts WHERE id=?").get(u.id)
+          .email,
+        ...JSON.parse(
+          db
+            .prepare("SELECT json FROM student_details WHERE account=?")
+            .get(u.id)?.json ?? "{}",
+        ),
+      }
+    : {}),
   skills: skillsFor(u.id),
   firstEligible: u.role === "student" && first(u.id),
 });
@@ -395,6 +407,66 @@ function handle(req, b, set) {
       db.prepare("DELETE FROM sessions WHERE token=?").run(digest(sid));
       set("firstearn=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax");
       return { ok: true };
+    case "POST /student": {
+      guard(student);
+      const text = (value, max) => {
+        if (typeof value !== "string" || value.length > max)
+          invalid("Check your profile fields.");
+        return value.trim();
+      };
+      const name = text(b.name, 80),
+        email = text(b.email, 254).toLowerCase();
+      if (
+        !name ||
+        !/^\S+@[^@\s]+\.[^@\s]+$/.test(email) ||
+        email.split("@").length !== 2
+      )
+        invalid("Enter a name and valid email.");
+      const row = db
+        .prepare("SELECT email,salt,hash FROM accounts WHERE id=?")
+        .get(u.id);
+      if (email !== row.email) {
+        if (
+          typeof b.password !== "string" ||
+          b.password.length > 128 ||
+          !timingSafeEqual(scryptSync(b.password, row.salt, 64), row.hash)
+        )
+          invalid("Enter your current password to change email.");
+        if (db.prepare("SELECT id FROM accounts WHERE email=?").get(email))
+          fail(409, "EXISTS", "Email already registered.");
+      }
+      if (!Array.isArray(b.projects) || b.projects.length > 6)
+        invalid("Use up to six projects.");
+      const projects = b.projects.map((project) => {
+        const title = text(project?.title, 100),
+          url = text(project?.url, 2048);
+        if (!title || !https(url))
+          invalid("Add a title and HTTPS link for each project.");
+        return { title, url };
+      });
+      const details = JSON.stringify({
+        college: text(b.college, 120),
+        course: text(b.course, 100),
+        bio: text(b.bio, 600),
+        projects,
+      });
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare("UPDATE accounts SET name=?,email=? WHERE id=?").run(
+          name,
+          email,
+          u.id,
+        );
+        db.prepare(
+          "INSERT INTO student_details VALUES(?,?) ON CONFLICT(account) DO UPDATE SET json=excluded.json",
+        ).run(u.id, details);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return view({ ...u, name });
+    }
     case "POST /profile": {
       guard(student);
       if (
@@ -633,7 +705,7 @@ createServer(async (req, res) => {
     );
     if (
       req.method === "POST" &&
-      !["/login", "/logout", "/register", "/profile"].some((x) =>
+      !["/login", "/logout", "/register", "/profile", "/student"].some((x) =>
         req.url.endsWith(x),
       )
     )

@@ -9,6 +9,7 @@ import {
   FileFields,
   local,
 } from "./workflow";
+import { Avatar, StudentProfile } from "./student-profile";
 import { readImage } from "./read-image";
 import { SkillPicker, chosenSkills } from "./skill-picker";
 import { formats, suggestFormat, type Format } from "@/lib/formats";
@@ -16,6 +17,7 @@ import { ClipPlayer, WorkFields, readClip } from "./work-fields";
 import Link from "next/link";
 import { useState, useEffect, useRef, type CSSProperties } from "react";
 import {
+  CircleUserRound,
   LayoutGrid,
   Compass,
   Tags,
@@ -279,7 +281,14 @@ export default function Dashboard() {
   const { me, gigs, entries, matches } = state;
   const student = me.role === "student";
   const tabs = student
-    ? ["Overview", "Explore Gigs", "My Skills", "Applications", "Earnings"]
+    ? [
+        "Overview",
+        "Explore Gigs",
+        "My Skills",
+        "Applications",
+        "Earnings",
+        "Profile",
+      ]
     : ["Overview", "Post a Gig", "My Gigs", "Review", "Payments"];
   const total = Array.from(
     new Map(
@@ -289,7 +298,7 @@ export default function Dashboard() {
     ).values(),
   ).reduce((a, b) => a + b, 0);
   const overview = tab === tabs[0],
-    ledger = tab === tabs.at(-1);
+    ledger = tab === tabs[4];
   const postings = tab === tabs[student ? 1 : 2];
   const match = (g: Gig) => matches.find((m) => m.gigId === g.id);
   const key = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
@@ -327,7 +336,7 @@ export default function Dashboard() {
     (g) =>
       (!student ||
         (g.status === "open" &&
-          (!interests.size || matched(g).length > 0) &&
+          (g.mode === "challenge" || matched(g).length > 0) &&
           (!g.deadline || Date.parse(g.deadline) > now))) &&
       (filter === "All" || mode(g) === filter) &&
       [g.title, g.company, g.description, ...g.skills]
@@ -410,7 +419,7 @@ export default function Dashboard() {
           {tabs.map((x, i) => {
             const Icon = (
               student
-                ? [LayoutGrid, Compass, Tags, FileText, Wallet]
+                ? [LayoutGrid, Compass, Tags, FileText, Wallet, CircleUserRound]
                 : [LayoutGrid, Plus, Compass, FileText, Wallet]
             )[i];
             return (
@@ -443,10 +452,33 @@ export default function Dashboard() {
               ↗
             </button>
           </div>
-          <b>{me.name}</b>
+          {student ? (
+            <button
+              aria-label="Open student profile"
+              onClick={() => go("Profile")}
+              className="flex items-center gap-3 text-left w-full mb-2"
+            >
+              <Avatar name={me.name} />
+              <span className="truncate">
+                <b>{me.name}</b>
+                <small className="block text-marigold">View profile ↗</small>
+              </span>
+            </button>
+          ) : (
+            <b>{me.name}</b>
+          )}
           <p className="text-xs opacity-70">Simulated payments</p>
         </div>
       </aside>
+      {student && (
+        <button
+          className="lg:hidden fixed bottom-4 left-4 z-30 rounded-full shadow-lg"
+          aria-label="Open my profile"
+          onClick={() => go("Profile")}
+        >
+          <Avatar name={me.name} />
+        </button>
+      )}
       <main className="mx-auto w-full max-w-6xl space-y-7 p-5 sm:p-10">
         <header className="flex items-center gap-3 justify-between">
           <div>
@@ -479,6 +511,17 @@ export default function Dashboard() {
             {busy ? "Working…" : note}
           </div>
         )}
+        {student && tab === "Profile" && (
+          <StudentProfile
+            me={me}
+            entries={entries}
+            gigs={gigs}
+            total={total}
+            go={go}
+            run={run}
+            busy={busy}
+          />
+        )}
         {student && tab === "My Skills" && (
           <form
             key={me.id}
@@ -495,10 +538,10 @@ export default function Dashboard() {
           >
             <h2 className={title}>What do you do?</h2>
             <p>
-              Choose skills to see only related gigs. Clear your skills to
-              browse all gigs. When you apply for a direct gig, the employer
-              sees the matching skills you selected at that time. You can apply
-              without adding any skills.
+              Choose skills to see matching direct gigs. All open challenges are
+              available, with related ones first. When you apply for a direct
+              gig, the employer sees the matching skills you selected at that
+              time. You can enter open challenges without adding skills.
             </p>
             <SkillPicker
               initial={me.skills}
@@ -703,9 +746,14 @@ export default function Dashboard() {
                 </button>
               ))}
             </div>
+            {student && !interests.size && (
+              <button className="underline" onClick={() => go("My Skills")}>
+                Add skills to see direct gigs →
+              </button>
+            )}
             {student && interests.size > 0 && (
               <p className="text-sm">
-                Filtered by your skills ·{" "}
+                Matching gigs first · More open challenges below ·{" "}
                 <button className="underline" onClick={() => go("My Skills")}>
                   Edit skills
                 </button>
@@ -717,7 +765,7 @@ export default function Dashboard() {
                 {student
                   ? interests.size
                     ? "No gigs match your skills and current filters."
-                    : "Refresh after an employer publishes a task."
+                    : "Add skills in My Skills to see direct gigs."
                   : "Post a gig or try another search."}
               </p>
             )}
@@ -742,7 +790,9 @@ export default function Dashboard() {
                           <p className="eyebrow">
                             {student && matched(g).length > 0
                               ? "For you · "
-                              : ""}
+                              : student && open && interests.size
+                                ? "Other challenges · "
+                                : ""}
                             {mode(g)} ·{" "}
                             {g.status === "open" &&
                             g.deadline &&

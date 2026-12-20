@@ -2,7 +2,15 @@ import type { Format } from "./formats";
 // FirstEarn v1. Browser-safe. B1 maintains this file after team approval.
 export type Role = "student" | "employer";
 export type Skill = "html" | "css" | "javascript";
-export type Me = {
+export type StudentDetails = {
+  name: string;
+  email: string;
+  college: string;
+  course: string;
+  bio: string;
+  projects: { title: string; url: string }[];
+};
+export type Me = Partial<StudentDetails> & {
   id: string;
   name: string;
   role: Role;
@@ -137,6 +145,8 @@ export function makeApi(base = "/api/v1") {
       call<Me>("/login", { email, password }),
     logout: () => call<{ ok: true }>("/logout", {}),
     me: () => call<Me>("/me"),
+    editStudent: (details: StudentDetails & { password: string }) =>
+      call<Me>("/student", details),
     profile: (skills: string[]) => call<Me>("/profile", { skills }),
     gigs: () => call<Gig[]>("/gigs"),
     edit: (id: string, gig: NewGig) =>
